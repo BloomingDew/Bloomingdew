@@ -567,9 +567,9 @@ export async function sendEnquiryAcknowledgementEmail(params: { to: string; firs
   const html = shell({
     eyebrow: 'Message received',
     heading: 'We have your message.',
-    preheader: 'Thank you for getting in touch. We reply within two working days.',
+    preheader: 'Thank you for getting in touch. Your message has reached us.',
     contentHtml: `
-      ${prose(`Hello ${name},\n\nThank you for getting in touch with Bloomingdew. Your message has reached us and one of the team will reply within two working days.\n\nIf it is about an order you have already placed, replying to this email with your order number will help us find it quickly.`)}
+      ${prose(`Hello ${name},\n\nThank you for getting in touch with Bloomingdew. Your message has reached us and one of the team will be in touch.\n\nIf it is about an order you have already placed, replying to this email with your order number will help us find it quickly.`)}
       ${button('Visit the shop', `${SITE}/shop`)}
       <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">If you did not write to us, you can ignore this email.</p>`,
   });
