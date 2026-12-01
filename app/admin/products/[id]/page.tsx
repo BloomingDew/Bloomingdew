@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, use } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession, supabaseAuth } from '../../../../lib/supabase-admin';
-import { supabase } from '../../../../lib/supabase';
 import { uploadSizedImage, removeImageByUrl } from '../../../../lib/uploadSizedImage';
 import { toast } from '../../../../components/Toast';
 import { STOCKED_SIZES } from '../../../../lib/sizes';
@@ -78,8 +77,8 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
     let productRes, inventoryRes, coloursRes;
     try {
       [productRes, inventoryRes, coloursRes] = await Promise.all([
-        supabase.from('products').select('*, product_images(*)').eq('id', id).maybeSingle(),
-        supabase.from('product_size_inventory').select('size, quantity, colour_id').eq('product_id', id),
+        supabaseAuth.from('products').select('*, product_images(*)').eq('id', id).maybeSingle(),
+        supabaseAuth.from('product_size_inventory').select('size, quantity, colour_id').eq('product_id', id),
         supabaseAuth.from('product_colours').select('*').eq('product_id', id).order('display_order'),
       ]);
     } catch {
@@ -139,7 +138,7 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
 
   useEffect(() => {
     getSession().then(s => { if (!s) router.push('/admin/login'); });
-    supabase.from('categories').select('id, name').then(({ data }) => setCategories(data || []));
+    supabaseAuth.from('categories').select('id, name').then(({ data }) => setCategories(data || []));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flags for the product fetch
     fetchProduct();
   }, [router, fetchProduct]);

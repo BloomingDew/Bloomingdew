@@ -3,8 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getSession } from '../../../lib/supabase-admin';
-import { supabase } from '../../../lib/supabase';
+import { getSession, supabaseAuth } from '../../../lib/supabase-admin';
 import { formatAdminPrice } from '../../../lib/adminCurrency';
 import { toast } from '../../../components/Toast';
 import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
@@ -60,7 +59,7 @@ export default function ProductsAdminPage() {
     const PAGE = 500;
     let failed = '';
     for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAuth
         .from('products')
         .select('id, name, price, available, made_to_order, stock_quantity, has_colours, categories(name), product_images(url, position), product_size_inventory(quantity, colour_id), product_colours(id)')
         .order('created_at', { ascending: false })
