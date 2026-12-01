@@ -1,0 +1,1159 @@
+/* ══ Bloomingdew admin design system ══════════════════════════════════════
+   One stylesheet for the admin shell and its screens. Imported once by
+   app/admin/layout.tsx. Everything is scoped under .adm so nothing leaks into
+   the storefront.
+
+   Brand rule: no new colours or fonts. Only the existing palette is used:
+   #FAF7F4 #FFFFFF #2C2C2C #C9A882 #E8DDD3 #9A8F87, the admin grey #F5F5F5 and
+   the status colours the admin already had (green, red, orange and their
+   tints). Fonts come from --serif (headings only) and --sans.
+
+   Motion rule: this is a tool used all day. Only presses, the slide-over and
+   the sheet move. Navigation, filters and keyboard actions never animate. The
+   curves and durations are the storefront tokens from globals.css. */
+
+.adm {
+  --adm-bg: #FAF7F4;
+  --adm-surface: #FFFFFF;
+  --adm-sunken: #F5F5F5;
+  --adm-text: #2C2C2C;
+  --adm-muted: #9A8F87;
+  --adm-line: #E8DDD3;
+  --adm-accent: #C9A882;
+  --adm-green: #2E7D32;
+  --adm-green-tint: #E8F5E9;
+  --adm-red: #C0392B;
+  --adm-red-tint: #FFEBEE;
+  --adm-orange: #E65100;
+  --adm-orange-tint: #FFF3E0;
+
+  --adm-sidebar-w: 220px;
+  --adm-tabbar-h: 58px;
+  --adm-control-h: 40px;
+  --adm-radius: 2px;
+  --adm-pad: clamp(1rem, 3vw, 2rem);
+  --adm-safe-b: env(safe-area-inset-bottom, 0px);
+  --adm-safe-t: env(safe-area-inset-top, 0px);
+  --adm-shadow: 0 8px 32px rgba(44, 44, 44, 0.14);
+
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: var(--adm-bg);
+  color: var(--adm-text);
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+/* Phone and tablet: every control is at least 44px tall. */
+@media (max-width: 899.98px) {
+  .adm { --adm-control-h: 44px; }
+}
+
+.adm--bare { background-color: transparent; }
+
+/* ── Shell ──────────────────────────────────────────────────────────────── */
+
+.adm-sidebar {
+  display: none;
+}
+
+.adm-main {
+  min-width: 0;
+  padding-top: var(--adm-safe-t);
+  /* Room for the bottom tab bar and the home indicator. */
+  padding-bottom: calc(var(--adm-tabbar-h) + var(--adm-safe-b));
+}
+
+.adm--bare .adm-main { padding: 0; }
+
+@media (min-width: 900px) {
+  .adm-sidebar {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--adm-sidebar-w);
+    z-index: 50;
+    background-color: var(--adm-surface);
+    border-right: 1px solid var(--adm-line);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .adm-main {
+    padding-top: 0;
+    padding-bottom: 0;
+    padding-left: var(--adm-sidebar-w);
+  }
+  .adm-tabbar { display: none !important; }
+}
+
+.adm-wordmark {
+  display: block;
+  padding: 1.5rem 1.25rem 1.25rem;
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+  color: var(--adm-text);
+  letter-spacing: 0.01em;
+}
+.adm-wordmark small {
+  display: block;
+  margin-top: 0.15rem;
+  font-family: var(--sans);
+  font-size: 0.6875rem;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--adm-muted);
+}
+
+.adm-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.5rem 0.625rem;
+  flex: 1;
+}
+
+.adm-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 40px;
+  padding: 0 0.75rem;
+  border-radius: var(--adm-radius);
+  color: var(--adm-text);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  /* Navigation is used all day: it changes state instantly, no motion. */
+  transition: none;
+}
+.adm-nav-link:active { transform: none; background-color: var(--adm-line); }
+.adm-nav-link[aria-current='page'] {
+  background-color: var(--adm-bg);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--adm-accent);
+}
+.adm-nav-link svg { flex-shrink: 0; }
+.adm-nav-link span.adm-nav-label { flex: 1; min-width: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .adm-nav-link:hover { background-color: var(--adm-bg); }
+}
+
+.adm-nav-sep {
+  height: 1px;
+  margin: 0.5rem 0.75rem;
+  background-color: var(--adm-line);
+}
+
+.adm-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background-color: var(--adm-text);
+  color: #FAF7F4;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.adm-account {
+  padding: 0.875rem 1.25rem 1.125rem;
+  border-top: 1px solid var(--adm-line);
+}
+.adm-account-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--adm-muted);
+}
+.adm-account-email {
+  font-size: 0.875rem;
+  color: var(--adm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 0.5rem;
+}
+
+/* Bottom tab bar (phone and tablet). */
+.adm-tabbar {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  height: calc(var(--adm-tabbar-h) + var(--adm-safe-b));
+  padding-bottom: var(--adm-safe-b);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  background-color: var(--adm-surface);
+  border-top: 1px solid var(--adm-line);
+}
+.adm-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--adm-text);
+  font-family: var(--sans);
+  font-size: 0.6875rem;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.adm-tab[aria-current='page'],
+.adm-tab[aria-expanded='true'] { font-weight: 600; }
+.adm-tab[aria-current='page']::before,
+.adm-tab[aria-expanded='true']::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 25%;
+  right: 25%;
+  height: 2px;
+  background-color: var(--adm-accent);
+}
+.adm-tab-icon { position: relative; display: flex; }
+.adm-tab .adm-badge {
+  position: absolute;
+  top: -7px;
+  left: 14px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-shadow: 0 0 0 2px var(--adm-surface);
+}
+.adm-tab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+/* ── Page frame ─────────────────────────────────────────────────────────── */
+
+.adm-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 1.25rem var(--adm-pad) 3rem;
+}
+@media (min-width: 900px) {
+  .adm-page { padding-top: 2rem; }
+}
+.adm-page--narrow { max-width: 820px; }
+
+/* Screens not yet moved to the new system: same content as before, with the
+   outer spacing brought in line with the shell. */
+.adm-legacy {
+  margin: 0 auto;
+  padding: 1.5rem var(--adm-pad) 3rem;
+  /* Their wide tables scroll inside the page instead of pushing it sideways. */
+  overflow-x: auto;
+}
+@media (min-width: 900px) {
+  .adm-legacy { padding-top: 2rem; }
+}
+
+.adm-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1.5rem;
+}
+.adm-header-text { min-width: 0; flex: 1 1 240px; }
+.adm-title {
+  font-family: var(--serif);
+  font-size: 1.625rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--adm-text);
+}
+.adm-subtitle {
+  margin-top: 0.25rem;
+  font-size: 0.9375rem;
+  font-weight: 300;
+  color: var(--adm-text);
+}
+.adm-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.adm-section-title {
+  font-family: var(--serif);
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--adm-text);
+  margin-bottom: 0.75rem;
+}
+.adm-section { margin-bottom: 2rem; }
+
+.adm-label {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--adm-text);
+  margin-bottom: 0.375rem;
+}
+.adm-help {
+  font-size: 0.8125rem;
+  font-weight: 300;
+  color: var(--adm-text);
+  line-height: 1.5;
+}
+.adm-meta { font-size: 0.8125rem; color: var(--adm-muted); }
+.adm-num { font-variant-numeric: tabular-nums; }
+.adm-wrap { overflow-wrap: anywhere; }
+.adm-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* ── Cards and stat tiles ───────────────────────────────────────────────── */
+
+.adm-card {
+  background-color: var(--adm-surface);
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+}
+.adm-card--pad { padding: 1.25rem; }
+@media (min-width: 900px) {
+  .adm-card--pad { padding: 1.5rem; }
+}
+
+.adm-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@media (min-width: 1100px) {
+  .adm-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.adm-stat {
+  min-width: 0;
+  padding: 1rem;
+  background-color: var(--adm-surface);
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+}
+.adm-stat-label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--adm-text);
+}
+.adm-stat-value {
+  margin-top: 0.375rem;
+  font-family: var(--serif);
+  font-size: clamp(1.25rem, 4.6vw, 1.75rem);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--adm-text);
+  font-variant-numeric: tabular-nums lining-nums;
+  /* Money is never truncated: it wraps if it must. */
+  overflow-wrap: anywhere;
+}
+.adm-stat-note {
+  margin-top: 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--adm-muted);
+}
+.adm-stat-note[data-trend='up'] { color: var(--adm-green); }
+.adm-stat-note[data-trend='down'] { color: var(--adm-red); }
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+
+.adm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--adm-control-h);
+  padding: 0 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--adm-radius);
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  /* Press feedback only. The colour change on hover is instant. */
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.adm-btn:disabled { cursor: default; opacity: 0.5; }
+.adm-btn svg { flex-shrink: 0; }
+
+.adm-btn--primary { background-color: var(--adm-text); color: #FAF7F4; }
+.adm-btn--secondary {
+  background-color: var(--adm-surface);
+  color: var(--adm-text);
+  border-color: var(--adm-line);
+}
+.adm-btn--quiet {
+  background-color: transparent;
+  color: var(--adm-text);
+  padding: 0 0.625rem;
+  text-decoration: underline;
+  text-decoration-color: var(--adm-accent);
+  text-underline-offset: 4px;
+}
+.adm-btn--danger {
+  background-color: var(--adm-surface);
+  color: var(--adm-red);
+  border-color: var(--adm-red);
+}
+.adm-btn--accent { background-color: var(--adm-accent); color: var(--adm-text); }
+.adm-btn--block { width: 100%; }
+.adm-btn--icon { width: var(--adm-control-h); padding: 0; }
+/* A 44px square target whatever the screen (close, previous, next). */
+.adm-btn--icon44 { width: 44px; min-height: 44px; padding: 0; }
+
+@media (hover: hover) and (pointer: fine) {
+  .adm .adm-btn:not(:disabled):hover { opacity: 1; }
+  .adm .adm-btn--secondary:not(:disabled):hover,
+  .adm .adm-btn--quiet:not(:disabled):hover { background-color: var(--adm-bg); }
+  .adm .adm-btn--danger:not(:disabled):hover { background-color: var(--adm-red-tint); }
+  .adm .adm-btn--primary:not(:disabled):hover { opacity: 0.88; }
+}
+
+/* ── Fields ─────────────────────────────────────────────────────────────── */
+
+.adm-input,
+.adm-select,
+.adm-textarea {
+  width: 100%;
+  min-height: var(--adm-control-h);
+  padding: 0 0.75rem;
+  background-color: var(--adm-surface);
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  color: var(--adm-text);
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  font-weight: 400;
+  outline: none;
+}
+.adm-textarea {
+  padding: 0.625rem 0.75rem;
+  min-height: 96px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.adm-select { cursor: pointer; padding-right: 2rem; }
+.adm-input::placeholder,
+.adm-textarea::placeholder { color: var(--adm-muted); opacity: 1; }
+.adm-input:focus,
+.adm-select:focus,
+.adm-textarea:focus { border-color: var(--adm-text); }
+.adm-input--num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* iOS zooms into any field under 16px and never zooms back out. */
+@media (max-width: 899.98px), (pointer: coarse) {
+  .adm-input,
+  .adm-select,
+  .adm-textarea { font-size: 16px; }
+}
+
+.adm-field { display: block; min-width: 0; }
+
+.adm-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.adm-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #2C2C2C;
+}
+
+/* ── Status pills ───────────────────────────────────────────────────────── */
+
+.adm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 24px;
+  padding: 0 0.625rem;
+  border-radius: 12px;
+  background-color: var(--adm-sunken);
+  color: var(--adm-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.adm-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--adm-muted);
+  flex-shrink: 0;
+}
+.adm-pill[data-tone='attention'] { background-color: var(--adm-orange-tint); }
+.adm-pill[data-tone='attention']::before { background-color: var(--adm-orange); }
+.adm-pill[data-tone='good'] { background-color: var(--adm-green-tint); }
+.adm-pill[data-tone='good']::before { background-color: var(--adm-green); }
+.adm-pill[data-tone='bad'] { background-color: var(--adm-red-tint); }
+.adm-pill[data-tone='bad']::before { background-color: var(--adm-red); }
+.adm-pill[data-tone='progress']::before { background-color: var(--adm-text); }
+.adm-pill[data-tone='waiting'] {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--adm-line);
+}
+
+/* ── Filter chips and toolbar ───────────────────────────────────────────── */
+
+.adm-chips {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.875rem;
+  /* One row that scrolls sideways on a phone instead of wrapping into a wall. */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin-inline: calc(var(--adm-pad) * -1);
+  padding-inline: var(--adm-pad);
+}
+.adm-chips::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) {
+  .adm-chips { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0; }
+}
+.adm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--adm-control-h);
+  padding: 0 0.875rem;
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  background-color: var(--adm-surface);
+  color: var(--adm-text);
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  font-weight: 400;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.adm-chip[aria-pressed='true'] {
+  background-color: var(--adm-text);
+  border-color: var(--adm-text);
+  color: #FAF7F4;
+  font-weight: 500;
+}
+.adm-chip-count {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--adm-muted);
+}
+.adm-chip[aria-pressed='true'] .adm-chip-count { color: var(--adm-line); }
+@media (hover: hover) and (pointer: fine) {
+  .adm .adm-chip:hover { opacity: 1; }
+  .adm .adm-chip:not([aria-pressed='true']):hover { background-color: var(--adm-bg); }
+}
+
+.adm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.adm-search {
+  display: flex;
+  flex: 1 1 280px;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.adm-search .adm-input { flex: 1; min-width: 0; }
+.adm-toolbar .adm-select { width: auto; flex: 0 1 auto; }
+@media (max-width: 599.98px) {
+  .adm-toolbar .adm-select { flex: 1 1 100%; }
+}
+
+/* ── Notices ────────────────────────────────────────────────────────────── */
+
+.adm-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--adm-line);
+  border-left: 3px solid var(--adm-accent);
+  border-radius: var(--adm-radius);
+  background-color: var(--adm-surface);
+  color: var(--adm-text);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.adm-notice > p { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.adm-notice--error {
+  border-color: var(--adm-red);
+  border-left-color: var(--adm-red);
+  background-color: var(--adm-red-tint);
+}
+.adm-notice--error > p { color: var(--adm-text); }
+.adm-notice--error > p strong { color: var(--adm-red); font-weight: 600; }
+
+/* ── Tables that stack into rows on a phone ─────────────────────────────── */
+
+.adm-table-wrap {
+  background-color: var(--adm-surface);
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+}
+.adm-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.875rem;
+}
+.adm-table th {
+  padding: 0.625rem 0.75rem;
+  text-align: left;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--adm-text);
+  border-bottom: 1px solid var(--adm-line);
+  white-space: nowrap;
+}
+.adm-table td {
+  padding: 0.625rem 0.75rem;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--adm-line);
+  min-width: 0;
+}
+.adm-table tbody tr:last-child td { border-bottom: none; }
+.adm-table tbody tr { cursor: pointer; }
+.adm-table tbody tr[data-selected='true'] { background-color: var(--adm-bg); }
+.adm-table tbody tr[data-open='true'] {
+  background-color: var(--adm-bg);
+  box-shadow: inset 2px 0 0 var(--adm-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .adm-table tbody tr:hover { background-color: var(--adm-bg); }
+}
+.adm-table[aria-busy='true'] tbody { opacity: 0.55; }
+.adm-table .adm-col-check { width: 48px; padding-right: 0; }
+.adm-table .adm-col-right { text-align: right; }
+.adm-cell-main {
+  display: block;
+  color: var(--adm-text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adm-cell-sub {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 300;
+  color: var(--adm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The row's real control for keyboard and screen-reader users. */
+.adm-rowlink {
+  display: inline;
+  padding: 0;
+  color: var(--adm-text);
+  font-family: var(--sans);
+  font-size: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  text-align: left;
+  cursor: pointer;
+  transition: none;
+}
+.adm .adm-rowlink:active { transform: none; }
+.adm .adm-rowlink:hover { opacity: 1; }
+
+@media (max-width: 899.98px) {
+  .adm-table,
+  .adm-table tbody { display: block; }
+  /* Column headings make no sense once rows stack, but stay available to
+     screen readers. */
+  .adm-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .adm-table tbody tr {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check customer total'
+      'check order    status';
+    align-items: center;
+    column-gap: 0.5rem;
+    row-gap: 0.25rem;
+    padding: 0.75rem 0.875rem 0.75rem 0.5rem;
+    border-bottom: 1px solid var(--adm-line);
+    min-height: 68px;
+  }
+  .adm-table tbody tr:last-child { border-bottom: none; }
+  .adm-table td { display: block; padding: 0; border: none; }
+  .adm-table .adm-col-check { grid-area: check; width: auto; align-self: center; }
+  .adm-table .adm-col-check .adm-check { margin: 0; }
+  .adm-table .adm-col-customer { grid-area: customer; }
+  .adm-table .adm-col-order { grid-area: order; display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+  .adm-table .adm-col-order .adm-cell-sub { display: inline; }
+  .adm-table .adm-col-total { grid-area: total; text-align: right; }
+  .adm-table .adm-col-total .adm-cell-sub { display: none; }
+  .adm-table .adm-col-status { grid-area: status; text-align: right; }
+  .adm-table .adm-col-items { display: none; }
+  .adm-table .adm-col-customer .adm-cell-sub { display: none; }
+  .adm-table .adm-rowlink { font-weight: 400; font-size: 0.8125rem; }
+}
+
+.adm-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.adm-pagination-buttons { display: flex; gap: 0.5rem; }
+
+/* Selection bar: sits above the tab bar on a phone, beside the sidebar on a
+   laptop. Also used by the screens that are not rebuilt yet. */
+.adm-bulkbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--adm-tabbar-h) + var(--adm-safe-b));
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding: 0.625rem var(--adm-pad);
+  background-color: var(--adm-text);
+  color: #FAF7F4;
+}
+@media (min-width: 900px) {
+  .adm-bulkbar { left: var(--adm-sidebar-w); bottom: 0; }
+}
+.adm-bulkbar .adm-select {
+  width: auto;
+  flex: 1 1 96px;
+  min-width: 0;
+  max-width: 220px;
+}
+.adm-bulkbar-count { font-size: 0.9375rem; font-weight: 500; white-space: nowrap; }
+.adm-bulkbar-clear {
+  margin-left: auto;
+  color: #FAF7F4;
+  text-decoration-color: var(--adm-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .adm .adm-bulkbar-clear:not(:disabled):hover { background-color: transparent; opacity: 0.8; }
+}
+/* Keep the last rows reachable while the bar is up. */
+.adm-has-bulkbar { padding-bottom: 6.5rem; }
+
+/* ── To-do list (Today) ─────────────────────────────────────────────────── */
+
+.adm-todo { list-style: none; }
+.adm-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--adm-line);
+  min-height: 68px;
+}
+.adm-todo-item:last-child { border-bottom: none; }
+.adm-todo-count {
+  flex-shrink: 0;
+  min-width: 2.75rem;
+  font-family: var(--serif);
+  font-size: 1.625rem;
+  font-weight: 500;
+  line-height: 1;
+  text-align: center;
+  color: var(--adm-text);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.adm-todo-done {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  min-width: 2.75rem;
+  color: var(--adm-green);
+}
+.adm-todo-text { flex: 1; min-width: 0; }
+.adm-todo-title { font-weight: 500; color: var(--adm-text); }
+.adm-todo-item[data-clear='true'] .adm-todo-title { font-weight: 300; }
+.adm-todo-detail { font-size: 0.8125rem; font-weight: 300; color: var(--adm-text); }
+@media (max-width: 479.98px) {
+  .adm-todo-item { flex-wrap: wrap; align-items: flex-start; }
+  .adm-todo-item[data-clear='true'] { align-items: center; }
+  .adm-todo-item .adm-btn { flex: 1 1 100%; margin-left: calc(2.75rem + 0.875rem); }
+}
+
+/* ── Simple lists (activity, stock, key and value rows) ─────────────────── */
+
+.adm-list { list-style: none; }
+.adm-list > li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--adm-line);
+  min-width: 0;
+}
+.adm-list > li:last-child { border-bottom: none; }
+.adm-list-time {
+  flex: 0 0 7.5rem;
+  font-size: 0.8125rem;
+  color: var(--adm-muted);
+  font-variant-numeric: tabular-nums;
+}
+.adm-list-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 479.98px) {
+  .adm-list--stack > li { flex-direction: column; gap: 0.125rem; }
+  .adm-list--stack .adm-list-time { flex: none; }
+}
+
+.adm-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.25rem 0;
+  font-size: 0.9375rem;
+}
+.adm-kv > :first-child { font-weight: 300; min-width: 0; overflow-wrap: anywhere; }
+.adm-kv > :last-child {
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.adm-kv--total {
+  margin-top: 0.375rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--adm-line);
+  font-weight: 600;
+}
+.adm-kv--total > :first-child { font-weight: 600; }
+
+.adm-link {
+  color: var(--adm-text);
+  text-decoration: underline;
+  text-decoration-color: var(--adm-accent);
+  text-underline-offset: 3px;
+}
+
+/* ── Empty states ───────────────────────────────────────────────────────── */
+
+.adm-empty {
+  padding: 3rem 1.5rem;
+  text-align: center;
+}
+.adm-empty-title {
+  font-family: var(--serif);
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--adm-text);
+}
+.adm-empty-text {
+  max-width: 34rem;
+  margin: 0.375rem auto 0;
+  font-weight: 300;
+  color: var(--adm-text);
+}
+.adm-empty-action { margin-top: 1rem; }
+
+/* ── Loading skeletons ──────────────────────────────────────────────────── */
+
+.adm-skel {
+  display: block;
+  height: 0.875rem;
+  border-radius: var(--adm-radius);
+  background-color: var(--adm-line);
+  animation: adm-pulse 1.4s ease-in-out infinite;
+}
+.adm-skel--title { height: 1.5rem; }
+@keyframes adm-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+.adm-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--adm-line);
+  min-height: 56px;
+}
+.adm-skel-row:last-child { border-bottom: none; }
+
+/* ── Slide-over (right panel on a laptop, full-screen sheet on a phone) ─── */
+
+.adm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  visibility: hidden;
+  /* Stay in the tree until the panel has finished leaving. */
+  transition: visibility 0s linear 220ms;
+}
+.adm-overlay[data-open='true'] {
+  visibility: visible;
+  transition-delay: 0s;
+}
+.adm-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(44, 44, 44, 0.32);
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+.adm-overlay[data-open='true'] .adm-overlay-backdrop { opacity: 1; }
+
+.adm-slideover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--adm-surface);
+  /* Phone: rises from the bottom edge, where the thumb is. */
+  transform: translateY(100%);
+  /* Leaving is quicker than arriving. */
+  transition: transform 220ms var(--ease-drawer);
+  will-change: transform;
+}
+.adm-overlay[data-open='true'] .adm-slideover {
+  transform: translate(0, 0);
+  transition-duration: var(--dur-panel);
+}
+@media (min-width: 900px) {
+  .adm-slideover {
+    inset: 0 0 0 auto;
+    width: min(560px, 100%);
+    border-left: 1px solid var(--adm-line);
+    box-shadow: var(--adm-shadow);
+    transform: translateX(100%);
+  }
+}
+.adm-slideover-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: calc(0.5rem + var(--adm-safe-t)) 0.5rem 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--adm-line);
+  flex-shrink: 0;
+}
+@media (min-width: 900px) {
+  .adm-slideover-head { padding-top: 0.5rem; }
+}
+.adm-slideover-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--serif);
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--adm-text);
+}
+.adm-slideover-body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 1.25rem 1.25rem calc(1.5rem + var(--adm-safe-b));
+}
+.adm-slideover-foot {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem calc(0.75rem + var(--adm-safe-b));
+  border-top: 1px solid var(--adm-line);
+  background-color: var(--adm-surface);
+}
+.adm-panel-section { margin-bottom: 1.5rem; }
+.adm-panel-section:last-child { margin-bottom: 0; }
+.adm-panel-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.adm-panel-section-head .adm-label { margin-bottom: 0; }
+
+.adm-items { list-style: none; }
+.adm-items > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--adm-sunken);
+}
+.adm-item-name { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.adm-item-meta { display: block; font-size: 0.875rem; font-weight: 300; }
+.adm-items > li > :last-child {
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Bottom sheet (More menu) ───────────────────────────────────────────── */
+
+.adm-sheet {
+  position: absolute;
+  inset: auto 0 0 0;
+  max-height: min(85dvh, 640px);
+  display: flex;
+  flex-direction: column;
+  background-color: var(--adm-surface);
+  border-top: 1px solid var(--adm-line);
+  box-shadow: var(--adm-shadow);
+  transform: translateY(100%);
+  transition: transform 220ms var(--ease-drawer);
+  will-change: transform;
+}
+.adm-overlay[data-open='true'] .adm-sheet {
+  transform: translateY(0);
+  transition-duration: var(--dur-panel);
+}
+.adm-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 0.5rem 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--adm-line);
+  flex-shrink: 0;
+}
+.adm-sheet-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem 0.625rem calc(0.75rem + var(--adm-safe-b));
+}
+.adm-sheet .adm-nav-link { min-height: 48px; font-size: 1rem; }
+.adm-sheet-account {
+  padding: 0.75rem 0.75rem 0.25rem;
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--adm-line);
+}
+
+/* Keyboard-driven open and close never animate. */
+.adm-overlay[data-instant='true'],
+.adm-overlay[data-instant='true'] .adm-overlay-backdrop,
+.adm-overlay[data-instant='true'] .adm-slideover,
+.adm-overlay[data-instant='true'] .adm-sheet {
+  transition: none;
+}
+
+/* Reduced motion: keep the fade that explains what appeared, drop the slide. */
+@media (prefers-reduced-motion: reduce) {
+  .adm-slideover,
+  .adm-sheet {
+    transform: none;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+  .adm-overlay[data-open='true'] .adm-slideover,
+  .adm-overlay[data-open='true'] .adm-sheet {
+    transform: none;
+    opacity: 1;
+    transition-duration: 150ms;
+  }
+  .adm-skel { animation: none; }
+  .adm .adm-btn:active,
+  .adm .adm-chip:active,
+  .adm .adm-tab:active { transform: none; }
+}
+
+/* ── Toasts ─────────────────────────────────────────────────────────────── */
+
+/* The shared toaster pins itself to the bottom-right corner. On a phone that
+   is where the tab bar lives, so lift it clear. */
+@media (max-width: 899.98px) {
+  .adm-toasts > div {
+    bottom: calc(var(--adm-tabbar-h) + var(--adm-safe-b) + 0.75rem) !important;
+    left: 0.75rem !important;
+    right: 0.75rem !important;
+    max-width: none !important;
+  }
+}
+
+/* ── Print (packing slips) ──────────────────────────────────────────────── */
+
+@media print {
+  .adm-sidebar,
+  .adm-tabbar,
+  .adm-overlay,
+  .adm-bulkbar,
+  .adm-toasts { display: none !important; }
+  .adm { background: #fff; min-height: 0; }
+  .adm-main { padding: 0 !important; }
+}
+
+/* ── Orders table columns ───────────────────────────────────────────────── */
+
+@media (min-width: 900px) {
+  .adm-orders .adm-col-order { width: 132px; }
+  .adm-orders .adm-col-items { width: 92px; }
+  .adm-orders .adm-col-total { width: 124px; }
+  .adm-orders .adm-col-status { width: 172px; }
+}
+/* Beside the sidebar on a small laptop the customer column needs the room. */
+@media (min-width: 900px) and (max-width: 1099.98px) {
+  .adm-orders .adm-col-items { display: none; }
+}

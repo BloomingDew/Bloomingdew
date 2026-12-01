@@ -1,10 +1,15 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { getSession } from '../../../lib/supabase-admin';
 import { formatAdminPrice } from '../../../lib/adminCurrency';
 import { toast } from '../../../components/Toast';
+import { useAdminCounts } from '../../../components/admin/AdminShell';
+import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
+import StatusPill, { ORDER_STATUSES, ORDER_STATUS_LABELS } from '../../../components/admin/StatusPill';
+import SlideOver from '../../../components/admin/SlideOver';
+import Icon from '../../../components/admin/icons';
 
 type Order = {
   id: string;
@@ -19,6 +24,10 @@ type Order = {
   discount_code?: string | null;
   discount_usd?: number | null;
   total: number;
+  // What the customer's card or bank was actually charged, when the payment
+  // was taken in another currency (Paystack charges in Naira).
+  charged_amount?: number | null;
+  charged_currency?: string | null;
   // Square and Paystack orders record payment_provider + payment_id; the older
   // Stripe path recorded payment_method + payment_intent_id.
   payment_provider?: string | null;
@@ -32,58 +41,83 @@ type Order = {
   created_at: string;
 };
 
-const STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
-const STATUS_LABELS: Record<string, string> = {
-  pending: 'Pending',
-  paid: 'New Order',
-  shipped: 'Shipped',
-  delivered: 'Delivered',
-  cancelled: 'Cancelled',
-};
-const STATUS_COLORS: Record<string, { bg: string; color: string }> = {
-  pending: { bg: '#FFF8E1', color: '#F57F17' },
-  paid: { bg: '#FFF3E0', color: '#E65100' },
-  shipped: { bg: '#F3E5F5', color: '#6A1B9A' },
-  delivered: { bg: '#E8F5E9', color: '#2E7D32' },
-  cancelled: { bg: '#FFEBEE', color: '#C62828' },
-};
-
 type DateRange = 'all' | '7d' | '30d';
+const DATE_LABELS: Record<DateRange, string> = { all: 'All time', '7d': 'Last 7 days', '30d': 'Last 30 days' };
+
+// To ship first: it is the one that needs doing.
+const FILTERS = ['all', 'paid', 'shipped', 'delivered', 'cancelled', 'pending'] as const;
+
+const ref = (id: string) => `#${id.slice(0, 8).toUpperCase()}`;
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+const num = (n: number) => n.toLocaleString('en-US');
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const longDate = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function formatCharged(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase() }).format(amount);
+  } catch {
+    return `${amount.toLocaleString('en-US')} ${currency.toUpperCase()}`;
+  }
+}
 
 export default function OrdersPage() {
+  // useSearchParams (the ?status= deep link) needs a Suspense boundary.
+  return (
+    <Suspense fallback={<div className="adm-page"><PageHeader title="Orders" /></div>}>
+      <OrdersScreen />
+    </Suspense>
+  );
+}
+
+function OrdersScreen() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const { refresh: refreshCounts } = useAdminCounts();
+
+  // The status filter lives in the address (?status=paid), so Today can link
+  // straight to "To ship" and a reload keeps the filter.
+  const statusParam = searchParams.get('status') || '';
+  const filterStatus = (ORDER_STATUSES as readonly string[]).includes(statusParam) ? statusParam : 'all';
+
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [filterStatus, setFilterStatus] = useState('all');
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [dateRange, setDateRange] = useState<DateRange>('all');
-  const [page, setPage] = useState(1);
+  // The page number belongs to one status filter; a different filter starts at 1.
+  const [pageFor, setPageFor] = useState({ status: filterStatus, page: 1 });
+  const page = pageFor.status === filterStatus ? pageFor.page : 1;
+  const setPage = (p: number) => setPageFor({ status: filterStatus, page: p });
   const [total, setTotal] = useState(0);
   const [perPage, setPerPage] = useState(25);
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState('shipped');
   const [trackingValues, setTrackingValues] = useState<Record<string, { number: string; url: string }>>({});
   const [unsavedNotes, setUnsavedNotes] = useState<Set<string>>(new Set());
+  const [savedNotesFor, setSavedNotesFor] = useState<string | null>(null);
   const [statusCounts, setStatusCounts] = useState<Record<string, number> | null>(null);
   const [loadError, setLoadError] = useState('');
   // Shipping-email failures stay on screen until dismissed (a toast is gone
   // in five seconds, and the customer still needs to be told).
   const [emailNotice, setEmailNotice] = useState('');
+  // Detail panel. The id is kept after closing so the panel still has its
+  // content while it slides away.
+  const [panelId, setPanelId] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelInstant, setPanelInstant] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
 
   useEffect(() => {
     getSession().then(s => {
       if (!s) router.push('/admin/login');
     });
-  }, []);
+  }, [router]);
 
-  // Server-side pagination + search + status filter
-  useEffect(() => {
-    fetchOrders(page, activeSearch, filterStatus);
-  }, [page, activeSearch, filterStatus]);
-
-  const fetchOrders = async (p: number, q: string, status: string) => {
+  const fetchOrders = useCallback(async (p: number, q: string, status: string) => {
     setLoading(true);
     try {
       const params = new URLSearchParams({ page: String(p) });
@@ -106,11 +140,29 @@ export default function OrdersPage() {
       setLoadError(`Could not load orders: ${err instanceof Error ? err.message : 'please try again'}.`);
     }
     setLoading(false);
+    setLoadedOnce(true);
+  }, []);
+
+  // Server-side pagination + search + status filter
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag for a fetch keyed on these filters
+    fetchOrders(page, activeSearch, filterStatus);
+  }, [page, activeSearch, filterStatus, fetchOrders]);
+
+  const setFilter = (status: string) => {
+    setSelected([]);
+    router.replace(status === 'all' ? '/admin/orders' : `/admin/orders?status=${status}`, { scroll: false });
   };
 
   const submitSearch = () => {
     setPage(1);
     setActiveSearch(searchQuery.trim());
+  };
+
+  const clearSearch = () => {
+    setSearchQuery('');
+    setActiveSearch('');
+    setPage(1);
   };
 
   const toggleSelect = (id: string) => {
@@ -150,7 +202,7 @@ export default function OrdersPage() {
     const emailNote = bulkStatus === 'shipped'
       ? '\n\nEach customer whose order is not already shipped will be emailed a shipping notification.'
       : '';
-    if (!window.confirm(`Set ${count} to "${STATUS_LABELS[bulkStatus]}"?${emailNote}`)) return;
+    if (!window.confirm(`Set ${count} to "${ORDER_STATUS_LABELS[bulkStatus]}"?${emailNote}`)) return;
     const res = await fetch('/api/admin/orders', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -173,13 +225,15 @@ export default function OrdersPage() {
     }
     setOrders(prev => prev.map(o => selected.includes(o.id) ? { ...o, status: bulkStatus } : o));
     setSelected([]);
+    // Keep the "to ship" badge in the menu in step.
+    refreshCounts();
 
     if (bulkStatus === 'shipped' && changedIds.length > 0) {
       const failures: string[] = [];
       for (const orderId of changedIds) {
         const tv = trackingValues[orderId];
         const err = await sendShippingEmail(orderId, tv);
-        if (err) failures.push(`#${orderId.slice(0, 8).toUpperCase()} (${err})`);
+        if (err) failures.push(`${ref(orderId)} (${err})`);
       }
       const sent = changedIds.length - failures.length;
       if (failures.length > 0) {
@@ -205,22 +259,25 @@ export default function OrdersPage() {
 
   const updateStatus = async (orderId: string, status: string) => {
     const order = orders.find(o => o.id === orderId);
-    if (!order || order.status === status) return;
+    if (!order || order.status === status || statusBusy) return;
+    setStatusBusy(true);
     const ok = await patchOrder(orderId, { status });
-    if (!ok) return;
+    if (!ok) { setStatusBusy(false); return; }
     adjustCounts(order.status, status);
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status } : o));
+    refreshCounts();
 
     if (status === 'shipped') {
       // Use trackingValues (live typed values) if available; the server falls
       // back to the saved tracking details otherwise.
       const err = await sendShippingEmail(orderId, trackingValues[orderId]);
       if (err) {
-        setEmailNotice(`Order #${orderId.slice(0, 8).toUpperCase()} is marked as shipped, but the shipping email to ${order.customer_email} did NOT send (${err}). Please contact the customer directly.`);
+        setEmailNotice(`Order ${ref(orderId)} is marked as shipped, but the shipping email to ${order.customer_email} did NOT send (${err}). Please contact the customer directly.`);
       } else {
         toast(`Shipping email sent to ${order.customer_email}.`, 'success');
       }
     }
+    setStatusBusy(false);
   };
 
   const clearUnsaved = (orderId: string) =>
@@ -232,10 +289,12 @@ export default function OrdersPage() {
     if (order && (order.notes || '') === notes) { clearUnsaved(orderId); return; }
     const ok = await patchOrder(orderId, { notes });
     if (!ok) return;
-    // Keep the loaded order in step, otherwise collapsing and reopening it
+    // Keep the loaded order in step, otherwise closing and reopening it
     // shows the old text again.
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, notes } : o));
     clearUnsaved(orderId);
+    setSavedNotesFor(orderId);
+    setTimeout(() => setSavedNotesFor(cur => (cur === orderId ? null : cur)), 2000);
   };
 
   const saveTracking = async (orderId: string, tracking_number: string, tracking_url: string) => {
@@ -247,357 +306,490 @@ export default function OrdersPage() {
   };
 
   // Search + status run server-side; the date range narrows the loaded page.
-  const now = new Date();
+  const [now] = useState(() => Date.now());
   const filtered = orders.filter(o => {
     if (dateRange !== 'all') {
       const days = dateRange === '7d' ? 7 : 30;
-      const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-      if (new Date(o.created_at) < cutoff) return false;
+      if (new Date(o.created_at).getTime() < now - days * 24 * 60 * 60 * 1000) return false;
     }
     return true;
   });
 
   const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const shopTotal = statusCounts ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : null;
+  const toShip = statusCounts?.paid ?? null;
+
+  const openPanel = (id: string, viaKeyboard: boolean) => {
+    setPanelInstant(viaKeyboard);
+    setPanelId(id);
+    setPanelOpen(true);
+  };
+  const closePanel = (viaKeyboard: boolean) => {
+    // Notes and tracking save when their field loses focus; make sure that
+    // happens even when Escape closes the panel.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setPanelInstant(viaKeyboard);
+    setPanelOpen(false);
+  };
+
+  const panelOrder = orders.find(o => o.id === panelId) ?? null;
+  const panelIndex = panelOrder ? filtered.findIndex(o => o.id === panelOrder.id) : -1;
+  const step = (delta: number) => {
+    const next = filtered[panelIndex + delta];
+    if (next) setPanelId(next.id);
+  };
+
+  const allOnPageSelected = filtered.length > 0 && filtered.every(o => selected.includes(o.id));
+  const toggleSelectAll = () => {
+    const ids = filtered.map(o => o.id);
+    setSelected(prev => allOnPageSelected ? prev.filter(id => !ids.includes(id)) : [...new Set([...prev, ...ids])]);
+  };
+
+  const emailNoticeBox = emailNotice && (
+    <Notice
+      tone="error"
+      action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => setEmailNotice('')}>Dismiss</button>}
+    >
+      {emailNotice}
+    </Notice>
+  );
+
+  const hasFilters = !!activeSearch || filterStatus !== 'all';
 
   return (
-    <div>
-      <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '3rem 2rem' }}>
+    <div className={`adm-page${selected.length > 0 ? ' adm-has-bulkbar' : ''}`}>
+      <PageHeader
+        title="Orders"
+        subtitle={shopTotal === null ? undefined : (
+          <>
+            {num(shopTotal)} {plural(shopTotal, 'order', 'orders')}
+            {toShip !== null && toShip > 0 ? ` · ${num(toShip)} to ship` : ''}
+          </>
+        )}
+      >
+        <a href="/api/admin/orders/export" className="adm-btn adm-btn--secondary">
+          <Icon name="download" size={18} />
+          Export CSV
+        </a>
+      </PageHeader>
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem', marginBottom: '2.5rem' }}>
-          {[
-            // Whole-shop counts from the server; the page only holds 25 orders.
-            { label: 'Total Orders', value: statusCounts ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : total },
-            { label: 'New Orders', value: statusCounts?.paid ?? orders.filter(o => o.status === 'paid').length },
-            { label: 'Shipped', value: statusCounts?.shipped ?? orders.filter(o => o.status === 'shipped').length },
-            { label: 'Delivered', value: statusCounts?.delivered ?? orders.filter(o => o.status === 'delivered').length },
-            { label: 'Cancelled', value: statusCounts?.cancelled ?? orders.filter(o => o.status === 'cancelled').length },
-          ].map(({ label, value }) => (
-            <div key={label} style={{ backgroundColor: '#FFFFFF', padding: '1.2rem 1.5rem', border: '1px solid #E8DDD3' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', marginBottom: '0.4rem' }}>{label}</p>
-              <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.8rem', fontWeight: 500, color: '#2C2C2C' }}>{value}</p>
-            </div>
-          ))}
+      {/* Status filter, with whole-shop counts (the page itself only holds 25 orders). */}
+      <div className="adm-chips" role="group" aria-label="Filter by status">
+        {FILTERS.map(s => (
+          <button
+            key={s}
+            type="button"
+            className="adm-chip"
+            aria-pressed={filterStatus === s}
+            onClick={() => setFilter(s)}
+          >
+            {s === 'all' ? 'All' : ORDER_STATUS_LABELS[s]}
+            {statusCounts && (
+              <span className="adm-chip-count">{num(s === 'all' ? shopTotal ?? 0 : statusCounts[s] ?? 0)}</span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div className="adm-toolbar">
+        <form className="adm-search" role="search" onSubmit={e => { e.preventDefault(); submitSearch(); }}>
+          <input
+            type="search"
+            className="adm-input"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Name, email or order number"
+            aria-label="Search orders by name, email or order number"
+            enterKeyHint="search"
+            autoCapitalize="none"
+            autoCorrect="off"
+          />
+          <button type="submit" className="adm-btn adm-btn--primary">Search</button>
+          {activeSearch && (
+            <button type="button" className="adm-btn adm-btn--secondary" onClick={clearSearch}>Clear</button>
+          )}
+        </form>
+        <select
+          className="adm-select"
+          value={dateRange}
+          onChange={e => setDateRange(e.target.value as DateRange)}
+          aria-label="Filter by date"
+        >
+          {(Object.keys(DATE_LABELS) as DateRange[]).map(r => <option key={r} value={r}>{DATE_LABELS[r]}</option>)}
+        </select>
+      </div>
+
+      {emailNoticeBox}
+
+      {!loadedOnce ? (
+        <div className="adm-table-wrap"><SkeletonRows rows={8} /></div>
+      ) : loadError ? (
+        <Notice
+          tone="error"
+          action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => fetchOrders(page, activeSearch, filterStatus)}>Try again</button>}
+        >
+          {loadError}
+        </Notice>
+      ) : orders.length === 0 ? (
+        <div className="adm-table-wrap">
+          {loading ? <SkeletonRows rows={4} /> : hasFilters ? (
+            <EmptyState
+              title="No orders match"
+              action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => { clearSearch(); setFilter('all'); }}>Show all orders</button>}
+            >
+              {activeSearch ? `Nothing found for "${activeSearch}"` : 'There are no orders'}
+              {filterStatus !== 'all' ? ` with the status "${ORDER_STATUS_LABELS[filterStatus]}"` : ''}.
+            </EmptyState>
+          ) : (
+            <EmptyState title="No orders yet">Orders will appear here when customers check out.</EmptyState>
+          )}
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="adm-table-wrap">
+          <EmptyState
+            title={`Nothing on this page from the ${DATE_LABELS[dateRange].toLowerCase()}`}
+            action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => setDateRange('all')}>Show all time</button>}
+          >
+            The date filter only looks at the {num(orders.length)} {plural(orders.length, 'order', 'orders')} on this page.
+          </EmptyState>
+        </div>
+      ) : (
+        <div className="adm-table-wrap">
+          <table className="adm-table adm-orders" aria-busy={loading}>
+            <thead>
+              <tr>
+                <th className="adm-col-check">
+                  <label className="adm-check">
+                    <input type="checkbox" checked={allOnPageSelected} onChange={toggleSelectAll} aria-label="Select every order on this page" />
+                  </label>
+                </th>
+                <th className="adm-col-order">Order</th>
+                <th className="adm-col-customer">Customer</th>
+                <th className="adm-col-items adm-col-right">Items</th>
+                <th className="adm-col-total adm-col-right">Total</th>
+                <th className="adm-col-status">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(order => {
+                const who = order.customer_name?.trim() || order.customer_email || 'No name given';
+                const itemCount = order.items?.length ?? 0;
+                return (
+                  <tr
+                    key={order.id}
+                    data-open={panelOpen && panelId === order.id}
+                    data-selected={selected.includes(order.id)}
+                    onClick={() => openPanel(order.id, false)}
+                  >
+                    <td className="adm-col-check" onClick={e => e.stopPropagation()}>
+                      <label className="adm-check">
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(order.id)}
+                          onChange={() => toggleSelect(order.id)}
+                          aria-label={`Select order ${ref(order.id)} from ${who}`}
+                        />
+                      </label>
+                    </td>
+                    <td className="adm-col-order">
+                      <button
+                        type="button"
+                        className="adm-rowlink"
+                        aria-label={`Open order ${ref(order.id)} from ${who}`}
+                        onClick={e => { e.stopPropagation(); openPanel(order.id, e.detail === 0); }}
+                      >
+                        {ref(order.id)}
+                      </button>
+                      <span className="adm-cell-sub">{shortDate(order.created_at)}</span>
+                    </td>
+                    <td className="adm-col-customer">
+                      <span className="adm-cell-main" title={who}><bdi>{who}</bdi></span>
+                      {order.customer_name?.trim() && order.customer_email && (
+                        <span className="adm-cell-sub" title={order.customer_email}>{order.customer_email}</span>
+                      )}
+                    </td>
+                    <td className="adm-col-items adm-col-right adm-num">
+                      {num(itemCount)} {plural(itemCount, 'item', 'items')}
+                    </td>
+                    <td className="adm-col-total adm-col-right adm-num">{formatAdminPrice(order.total)}</td>
+                    <td className="adm-col-status"><StatusPill status={order.status} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-        {/* Search & date filters */}
-        <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <div style={{ flex: '1 1 260px', display: 'flex', gap: '0.4rem' }}>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') submitSearch(); }}
-              placeholder="Search name, email, or order #..."
-              style={{ flex: 1, padding: '0.5rem 0.85rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', outline: 'none' }}
-            />
-            <button onClick={submitSearch} style={{
-              padding: '0.5rem 1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer',
-            }}>
-              Search
+      {loadedOnce && !loadError && orders.length > 0 && (
+        <div className="adm-pagination">
+          <p className="adm-help adm-num" aria-live="polite">
+            {dateRange !== 'all' && filtered.length !== orders.length
+              ? `Showing ${num(filtered.length)} of the ${num(orders.length)} on this page (${DATE_LABELS[dateRange].toLowerCase()}). `
+              : ''}
+            Page {num(page)} of {num(totalPages)} · {num(total)} {plural(total, 'order', 'orders')}
+          </p>
+          {totalPages > 1 && (
+            <div className="adm-pagination-buttons">
+              <button
+                type="button"
+                className="adm-btn adm-btn--secondary"
+                onClick={() => { setPage(Math.max(1, page - 1)); setSelected([]); }}
+                disabled={page <= 1}
+              >
+                <Icon name="chevronLeft" size={18} />
+                Previous
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--secondary"
+                onClick={() => { setPage(Math.min(totalPages, page + 1)); setSelected([]); }}
+                disabled={page >= totalPages}
+              >
+                Next
+                <Icon name="chevronRight" size={18} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bulk actions */}
+      {selected.length > 0 && (
+        <div className="adm-bulkbar" role="region" aria-label="Change the selected orders">
+          <span className="adm-bulkbar-count adm-num">{num(selected.length)} selected</span>
+          <select
+            className="adm-select"
+            value={bulkStatus}
+            onChange={e => setBulkStatus(e.target.value)}
+            aria-label="New status for the selected orders"
+          >
+            {ORDER_STATUSES.map(s => <option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>)}
+          </select>
+          <button type="button" className="adm-btn adm-btn--accent" onClick={applyBulkStatus}>Apply</button>
+          <button type="button" className="adm-btn adm-btn--quiet adm-bulkbar-clear" onClick={() => setSelected([])}>Clear</button>
+        </div>
+      )}
+
+      <SlideOver
+        open={panelOpen && !!panelOrder}
+        instant={panelInstant}
+        contentKey={panelId}
+        onClose={closePanel}
+        title={panelOrder ? `Order ${ref(panelOrder.id)}` : 'Order'}
+        headerActions={panelOrder && filtered.length > 1 && (
+          <>
+            <button type="button" className="adm-btn adm-btn--quiet adm-btn--icon44" aria-label="Previous order" disabled={panelIndex <= 0} onClick={() => step(-1)}>
+              <Icon name="chevronLeft" />
             </button>
-            {activeSearch && (
-              <button onClick={() => { setSearchQuery(''); setActiveSearch(''); setPage(1); }} style={{
-                padding: '0.5rem 0.8rem', backgroundColor: 'transparent', color: '#9A8F87',
-                border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', cursor: 'pointer',
-              }}>
-                Clear
+            <button type="button" className="adm-btn adm-btn--quiet adm-btn--icon44" aria-label="Next order" disabled={panelIndex < 0 || panelIndex >= filtered.length - 1} onClick={() => step(1)}>
+              <Icon name="chevronRight" />
+            </button>
+          </>
+        )}
+        footer={panelOrder && (
+          <>
+            <label className="adm-field" style={{ flex: '1 1 180px' }}>
+              <span className="sr-only">Status</span>
+              <select
+                className="adm-select"
+                value={panelOrder.status}
+                disabled={statusBusy}
+                onChange={e => updateStatus(panelOrder.id, e.target.value)}
+              >
+                {ORDER_STATUSES.map(s => <option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>)}
+              </select>
+            </label>
+            {panelOrder.status === 'paid' && (
+              <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 180px' }} disabled={statusBusy} onClick={() => updateStatus(panelOrder.id, 'shipped')}>
+                {statusBusy ? 'Saving…' : 'Mark as shipped'}
               </button>
             )}
-          </div>
-          <a href="/api/admin/orders/export" style={{
-            padding: '0.5rem 1rem', border: '1px solid #E8DDD3', color: '#2C2C2C', textDecoration: 'none',
-            fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', backgroundColor: '#FFFFFF',
-          }}>
-            Export CSV
-          </a>
-          <div style={{ display: 'flex', gap: '0.4rem' }}>
-            {(['all', '7d', '30d'] as DateRange[]).map(r => (
-              <button key={r} onClick={() => setDateRange(r)} style={{
-                padding: '0.4rem 0.85rem', border: '1px solid', cursor: 'pointer',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase',
-                borderColor: dateRange === r ? '#2C2C2C' : '#E8DDD3',
-                backgroundColor: dateRange === r ? '#2C2C2C' : '#FFFFFF',
-                color: dateRange === r ? '#FAF7F4' : '#2C2C2C',
-              }}>
-                {r === 'all' ? 'All time' : r === '7d' ? 'Last 7 days' : 'Last 30 days'}
+            {panelOrder.status === 'shipped' && (
+              <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 180px' }} disabled={statusBusy} onClick={() => updateStatus(panelOrder.id, 'delivered')}>
+                {statusBusy ? 'Saving…' : 'Mark as delivered'}
               </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Status filter */}
-        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-          {['all', ...STATUSES].map(s => (
-            <button key={s} onClick={() => { setFilterStatus(s); setPage(1); setSelected([]); }} style={{
-              padding: '0.4rem 1rem', border: '1px solid', cursor: 'pointer',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-              borderColor: filterStatus === s ? '#2C2C2C' : '#E8DDD3',
-              backgroundColor: filterStatus === s ? '#2C2C2C' : '#FFFFFF',
-              color: filterStatus === s ? '#FAF7F4' : '#2C2C2C',
-            }}>
-              {s === 'all' ? 'All' : STATUS_LABELS[s]}
-            </button>
-          ))}
-        </div>
-
-        {/* Bulk actions */}
-        {selected.length > 0 && (
-          <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 100, backgroundColor: '#2C2C2C', padding: '0.75rem 1.5rem', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#FAF7F4' }}>
-              {selected.length} selected
-            </span>
-            <select value={bulkStatus} onChange={e => setBulkStatus(e.target.value)} style={{
-              padding: '0.35rem 0.7rem', border: '1px solid #9A8F87', backgroundColor: '#2C2C2C', color: '#FAF7F4',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', outline: 'none', cursor: 'pointer',
-            }}>
-              {STATUSES.map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
-            </select>
-            <button onClick={applyBulkStatus} style={{
-              padding: '0.35rem 1rem', backgroundColor: '#C9A882', color: '#2C2C2C', border: 'none',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer',
-            }}>
-              Apply
-            </button>
-            <button onClick={() => setSelected([])} style={{
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87',
-              background: 'none', border: 'none', cursor: 'pointer', marginLeft: 'auto',
-            }}>
-              Clear
-            </button>
-          </div>
+            )}
+            {panelOrder.status === 'paid' && (
+              <p className="adm-help" style={{ flex: '1 1 100%' }}>
+                Marking it shipped emails the customer straight away, with the tracking details above if you have added them.
+              </p>
+            )}
+          </>
         )}
-
-        {emailNotice && (
-          <div style={{ backgroundColor: '#FFF8F7', border: '1px solid #F5C6C2', padding: '1rem 1.5rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', lineHeight: 1.6 }}>{emailNotice}</p>
-            <button onClick={() => setEmailNotice('')} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Orders list */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {loading ? (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading orders...</p>
-          ) : loadError ? (
-            <div style={{ backgroundColor: '#FFF8F7', border: '1px solid #F5C6C2', padding: '2rem', textAlign: 'center' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#C0392B', marginBottom: '1rem' }}>{loadError}</p>
-              <button onClick={() => fetchOrders(page, activeSearch, filterStatus)} style={{
-                padding: '0.5rem 1.2rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer',
-              }}>
-                Try again
-              </button>
-            </div>
-          ) : filtered.length === 0 ? (
-            <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '4rem', textAlign: 'center' }}>
-              <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>No orders yet</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>Orders will appear here when customers check out.</p>
-            </div>
-          ) : filtered.map(order => (
-            <div key={order.id} style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3' }}>
-              {/* Order header */}
-              <div style={{ padding: '1.2rem 1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', cursor: 'pointer' }}
-                onClick={() => setExpanded(expanded === order.id ? null : order.id)}>
-                <div style={{ display: 'flex', gap: '2rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(order.id)}
-                    onChange={() => toggleSelect(order.id)}
-                    onClick={e => e.stopPropagation()}
-                  />
-                  <div>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500, color: '#2C2C2C' }}>{order.customer_name}</p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{order.customer_email}</p>
-                  </div>
-                  <div>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#C9A882', letterSpacing: '0.06em' }}>#{order.id.slice(0, 8).toUpperCase()}</p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>
-                      {new Date(order.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                    </p>
-                  </div>
-                  <div>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#2C2C2C' }}>{formatAdminPrice(order.total)}</p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{order.items?.length} item{order.items?.length !== 1 ? 's' : ''}</p>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                  <select
-                    value={order.status}
-                    onChange={e => { e.stopPropagation(); updateStatus(order.id, e.target.value); }}
-                    onClick={e => e.stopPropagation()}
-                    style={{
-                      padding: '0.4rem 0.8rem', border: '1px solid #E8DDD3', cursor: 'pointer',
-                      fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', outline: 'none',
-                      backgroundColor: STATUS_COLORS[order.status]?.bg || '#F5F5F5',
-                      color: STATUS_COLORS[order.status]?.color || '#2C2C2C',
-                    }}>
-                    {STATUSES.map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
-                  </select>
-                  <span style={{ color: '#9A8F87', fontSize: '0.8rem' }}>{expanded === order.id ? '▲' : '▼'}</span>
-                </div>
-              </div>
-
-              {/* Expanded details */}
-              {expanded === order.id && (
-                <div style={{ borderTop: '1px solid #E8DDD3', padding: '1.5rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <p style={detailLabel}>Items Ordered</p>
-                      <a href={`/admin/orders/${order.id}/packing-slip`} target="_blank" rel="noopener noreferrer" style={{
-                        fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.08em',
-                        textTransform: 'uppercase', color: '#C9A882', textDecoration: 'none',
-                        borderBottom: '1px solid #C9A882',
-                      }}>
-                        Packing Slip
-                      </a>
-                    </div>
-                    {order.items?.map((item, i) => (
-                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid #F5F5F5' }}>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{item.name} — {item.colour ? `${item.colour}, ` : ''}Size {item.size} × {item.quantity}</span>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87' }}>
-                          {typeof item.price === 'number' ? formatAdminPrice(item.price) : item.price}
-                        </span>
-                      </div>
-                    ))}
-                    <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Subtotal</span>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>{formatAdminPrice(order.subtotal)}</span>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Shipping</span>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>{order.shipping_cost === 0 ? 'Free' : formatAdminPrice(order.shipping_cost)}</span>
-                      </div>
-                      {Number(order.discount_usd) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Discount{order.discount_code ? ` (${order.discount_code})` : ''}</span>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>−{formatAdminPrice(Number(order.discount_usd))}</span>
-                        </div>
-                      )}
-                      {Number(order.tax_usd) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Tax</span>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>{formatAdminPrice(Number(order.tax_usd))}</span>
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #E8DDD3', paddingTop: '0.3rem' }}>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 500, color: '#2C2C2C' }}>Total</span>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 500, color: '#2C2C2C' }}>{formatAdminPrice(order.total)}</span>
-                      </div>
-                    </div>
-
-                    <p style={{ ...detailLabel, marginTop: '1.5rem' }}>Payment</p>
-                    {(() => {
-                      const provider = order.payment_provider || order.payment_method;
-                      const reference = order.payment_id || order.payment_intent_id;
-                      return (
-                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#2C2C2C', lineHeight: 1.8, wordBreak: 'break-all' }}>
-                          Paid with: <span style={{ textTransform: 'capitalize' }}>{provider || 'not recorded'}</span><br />
-                          Reference: {reference || 'not recorded'}
-                        </p>
-                      );
-                    })()}
-                  </div>
-
-                  <div>
-                    <p style={detailLabel}>Shipping Address</p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#2C2C2C', lineHeight: 1.8 }}>
-                      {order.shipping_address?.address}<br />
-                      {order.shipping_address?.apartment?.trim() && (<>{order.shipping_address.apartment}<br /></>)}
-                      {order.shipping_address?.city}, {order.shipping_address?.postcode}<br />
-                      {order.shipping_address?.country}
-                    </p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#9A8F87', marginTop: '0.5rem' }}>
-                      Phone: {order.customer_phone?.trim() || 'not provided'}
-                    </p>
-
-                    {/* Tracking */}
-                    <p style={{ ...detailLabel, marginTop: '1.5rem' }}>Tracking</p>
-                    <input
-                      key={`tn-${order.id}`}
-                      defaultValue={order.tracking_number || ''}
-                      onChange={e => setTrackingValues(prev => ({
-                        ...prev,
-                        [order.id]: { number: e.target.value, url: prev[order.id]?.url ?? order.tracking_url ?? '' },
-                      }))}
-                      onBlur={e => saveTracking(order.id, e.target.value, trackingValues[order.id]?.url ?? order.tracking_url ?? '')}
-                      placeholder="Tracking number..."
-                      style={{ width: '100%', padding: '0.6rem 0.75rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', outline: 'none', marginBottom: '0.5rem', boxSizing: 'border-box' }}
-                    />
-                    <input
-                      key={`tu-${order.id}`}
-                      defaultValue={order.tracking_url || ''}
-                      onChange={e => setTrackingValues(prev => ({
-                        ...prev,
-                        [order.id]: { number: prev[order.id]?.number ?? order.tracking_number ?? '', url: e.target.value },
-                      }))}
-                      onBlur={e => saveTracking(order.id, trackingValues[order.id]?.number ?? order.tracking_number ?? '', e.target.value)}
-                      placeholder="Tracking URL (e.g. https://dhl.com/track/...)"
-                      style={{ width: '100%', padding: '0.6rem 0.75rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', outline: 'none', marginBottom: '1rem', boxSizing: 'border-box' }}
-                    />
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', color: '#9A8F87', marginBottom: '1.5rem' }}>
-                      Tracking info is included in the shipping email when you mark the order as Shipped.
-                    </p>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                      <p style={{ ...detailLabel, marginBottom: 0 }}>Internal Notes</p>
-                      {unsavedNotes.has(order.id) && (
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', color: '#E65100' }}>• unsaved</span>
-                      )}
-                    </div>
-                    <textarea
-                      defaultValue={order.notes || ''}
-                      onChange={() => setUnsavedNotes(prev => new Set(prev).add(order.id))}
-                      onBlur={e => saveNotes(order.id, e.target.value)}
-                      placeholder="Add notes about this order..."
-                      style={{ width: '100%', padding: '0.75rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#2C2C2C', outline: 'none', resize: 'vertical', minHeight: '80px', backgroundColor: '#FAFAFA' }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '1rem', marginTop: '2rem' }}>
-            <button
-              onClick={() => { setPage(p => Math.max(1, p - 1)); setSelected([]); }}
-              disabled={page <= 1}
-              style={{
-                padding: '0.5rem 1.2rem', border: '1px solid #E8DDD3', backgroundColor: '#FFFFFF',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                color: page <= 1 ? '#D4C4B5' : '#2C2C2C', cursor: page <= 1 ? 'default' : 'pointer',
-              }}>
-              ← Prev
-            </button>
-            <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#9A8F87' }}>
-              Page {page} of {totalPages} · {total} orders
-            </span>
-            <button
-              onClick={() => { setPage(p => Math.min(totalPages, p + 1)); setSelected([]); }}
-              disabled={page >= totalPages}
-              style={{
-                padding: '0.5rem 1.2rem', border: '1px solid #E8DDD3', backgroundColor: '#FFFFFF',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                color: page >= totalPages ? '#D4C4B5' : '#2C2C2C', cursor: page >= totalPages ? 'default' : 'pointer',
-              }}>
-              Next →
-            </button>
-          </div>
-        )}
-      </div>
+      >
+        {panelOrder && <OrderDetail
+          key={panelOrder.id}
+          order={panelOrder}
+          notice={emailNoticeBox}
+          notesUnsaved={unsavedNotes.has(panelOrder.id)}
+          notesSaved={savedNotesFor === panelOrder.id}
+          onNotesChange={() => setUnsavedNotes(prev => new Set(prev).add(panelOrder.id))}
+          onNotesBlur={value => saveNotes(panelOrder.id, value)}
+          onTrackingChange={(field, value) => setTrackingValues(prev => ({
+            ...prev,
+            [panelOrder.id]: {
+              number: field === 'number' ? value : prev[panelOrder.id]?.number ?? panelOrder.tracking_number ?? '',
+              url: field === 'url' ? value : prev[panelOrder.id]?.url ?? panelOrder.tracking_url ?? '',
+            },
+          }))}
+          onTrackingBlur={(field, value) => saveTracking(
+            panelOrder.id,
+            field === 'number' ? value : trackingValues[panelOrder.id]?.number ?? panelOrder.tracking_number ?? '',
+            field === 'url' ? value : trackingValues[panelOrder.id]?.url ?? panelOrder.tracking_url ?? '',
+          )}
+        />}
+      </SlideOver>
     </div>
   );
 }
 
-const detailLabel: React.CSSProperties = {
-  fontFamily: "'Jost', sans-serif", fontSize: '0.68rem',
-  letterSpacing: '0.14em', textTransform: 'uppercase',
-  color: '#C9A882', marginBottom: '0.75rem',
-};
+function OrderDetail({ order, notice, notesUnsaved, notesSaved, onNotesChange, onNotesBlur, onTrackingChange, onTrackingBlur }: {
+  order: Order;
+  notice: React.ReactNode;
+  notesUnsaved: boolean;
+  notesSaved: boolean;
+  onNotesChange: () => void;
+  onNotesBlur: (value: string) => void;
+  onTrackingChange: (field: 'number' | 'url', value: string) => void;
+  onTrackingBlur: (field: 'number' | 'url', value: string) => void;
+}) {
+  const provider = order.payment_provider || order.payment_method;
+  const reference = order.payment_id || order.payment_intent_id;
+  const address = order.shipping_address;
+  const cityLine = [address?.city, address?.postcode].map(v => v?.trim()).filter(Boolean).join(', ');
+  const phone = order.customer_phone?.trim();
+  const charged = typeof order.charged_amount === 'number' && order.charged_currency
+    ? formatCharged(order.charged_amount, order.charged_currency)
+    : null;
+  const items = order.items ?? [];
+
+  return (
+    <>
+      {notice}
+
+      <section className="adm-panel-section">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+          <StatusPill status={order.status} />
+          <span className="adm-help">Placed {longDate(order.created_at)}</span>
+        </div>
+        <p className="adm-item-name"><bdi>{order.customer_name?.trim() || 'No name given'}</bdi></p>
+        {order.customer_email && (
+          <p className="adm-wrap">
+            <a href={`mailto:${order.customer_email}`} className="adm-link">{order.customer_email}</a>
+          </p>
+        )}
+        <p>Phone: {phone ? <a href={`tel:${phone.replace(/[^+\d]/g, '')}`} className="adm-link">{phone}</a> : 'not provided'}</p>
+      </section>
+
+      <section className="adm-panel-section">
+        <div className="adm-panel-section-head">
+          <p className="adm-label">{items.length} {plural(items.length, 'item', 'items')} ordered</p>
+          <a href={`/admin/orders/${order.id}/packing-slip`} target="_blank" rel="noopener noreferrer" className="adm-btn adm-btn--secondary">
+            <Icon name="print" size={18} />
+            Packing slip
+          </a>
+        </div>
+        <ul className="adm-items">
+          {items.map((item, i) => (
+            <li key={i}>
+              <span style={{ minWidth: 0 }}>
+                <span className="adm-item-name">{item.name}</span>
+                <span className="adm-item-meta">{item.colour ? `${item.colour}, ` : ''}Size {item.size} × {item.quantity}</span>
+              </span>
+              <span>{typeof item.price === 'number' ? formatAdminPrice(item.price) : item.price}</span>
+            </li>
+          ))}
+        </ul>
+        <div style={{ marginTop: '0.75rem' }}>
+          <div className="adm-kv"><span>Subtotal</span><span>{formatAdminPrice(order.subtotal)}</span></div>
+          <div className="adm-kv"><span>Shipping</span><span>{order.shipping_cost === 0 ? 'Free' : formatAdminPrice(order.shipping_cost)}</span></div>
+          {Number(order.discount_usd) > 0 && (
+            <div className="adm-kv">
+              <span>Discount{order.discount_code ? ` (${order.discount_code})` : ''}</span>
+              <span>−{formatAdminPrice(Number(order.discount_usd))}</span>
+            </div>
+          )}
+          {Number(order.tax_usd) > 0 && (
+            <div className="adm-kv"><span>Tax</span><span>{formatAdminPrice(Number(order.tax_usd))}</span></div>
+          )}
+          <div className="adm-kv adm-kv--total"><span>Total</span><span>{formatAdminPrice(order.total)}</span></div>
+          {charged && (
+            <div className="adm-kv"><span>Customer was charged</span><span>{charged}</span></div>
+          )}
+        </div>
+      </section>
+
+      <section className="adm-panel-section">
+        <p className="adm-label">Payment</p>
+        <p>Paid with: <span style={{ textTransform: 'capitalize' }}>{provider || 'not recorded'}</span></p>
+        <p className="adm-wrap">Reference: {reference || 'not recorded'}</p>
+      </section>
+
+      <section className="adm-panel-section">
+        <p className="adm-label">Shipping address</p>
+        <p className="adm-wrap">
+          {address?.address}<br />
+          {address?.apartment?.trim() && (<>{address.apartment}<br /></>)}
+          {cityLine && (<>{cityLine}<br /></>)}
+          {address?.country}
+        </p>
+      </section>
+
+      <section className="adm-panel-section">
+        <p className="adm-label">Tracking</p>
+        <label className="adm-field" style={{ marginBottom: '0.5rem' }}>
+          <span className="sr-only">Tracking number</span>
+          <input
+            className="adm-input"
+            defaultValue={order.tracking_number || ''}
+            onChange={e => onTrackingChange('number', e.target.value)}
+            onBlur={e => onTrackingBlur('number', e.target.value)}
+            placeholder="Tracking number"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            enterKeyHint="done"
+          />
+        </label>
+        <label className="adm-field" style={{ marginBottom: '0.5rem' }}>
+          <span className="sr-only">Tracking link</span>
+          <input
+            className="adm-input"
+            type="url"
+            inputMode="url"
+            defaultValue={order.tracking_url || ''}
+            onChange={e => onTrackingChange('url', e.target.value)}
+            onBlur={e => onTrackingBlur('url', e.target.value)}
+            placeholder="Tracking link, e.g. https://dhl.com/track/…"
+            autoCapitalize="none"
+            autoCorrect="off"
+            enterKeyHint="done"
+          />
+        </label>
+        <p className="adm-help">
+          Tracking info is included in the shipping email when you mark the order as Shipped.
+        </p>
+      </section>
+
+      <section className="adm-panel-section">
+        <div className="adm-panel-section-head">
+          <label className="adm-label" htmlFor={`notes-${order.id}`}>Internal notes</label>
+          {notesUnsaved ? (
+            <span role="status" style={{ color: 'var(--adm-orange)', fontSize: '0.8125rem', fontWeight: 500 }}>Not saved yet</span>
+          ) : notesSaved ? (
+            <span role="status" style={{ color: 'var(--adm-green)', fontSize: '0.8125rem', fontWeight: 500 }}>Saved</span>
+          ) : null}
+        </div>
+        <textarea
+          id={`notes-${order.id}`}
+          className="adm-textarea"
+          defaultValue={order.notes || ''}
+          onChange={onNotesChange}
+          onBlur={e => onNotesBlur(e.target.value)}
+          placeholder="Add notes about this order. Only the team sees these."
+        />
+        <p className="adm-help" style={{ marginTop: '0.375rem' }}>Notes save when you click or tap outside the box.</p>
+      </section>
+    </>
+  );
+}

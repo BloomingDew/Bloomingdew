@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
-import AdminTopbar from '../../components/AdminTopbar';
+import AdminShell from '../../components/admin/AdminShell';
 import Toaster from '../../components/Toast';
+import './admin.css';
 
 export const metadata: Metadata = {
   title: 'Bloomingdew Admin',
@@ -8,10 +9,12 @@ export const metadata: Metadata = {
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#F5F5F5' }}>
-      <AdminTopbar />
-      {children}
-      <Toaster />
-    </div>
+    <>
+      <AdminShell>{children}</AdminShell>
+      {/* .adm-toasts lifts the toasts clear of the phone tab bar. */}
+      <div className="adm adm-toasts" style={{ minHeight: 0, background: 'none' }}>
+        <Toaster />
+      </div>
+    </>
   );
 }
