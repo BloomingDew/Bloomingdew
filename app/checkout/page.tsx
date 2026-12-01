@@ -9,6 +9,7 @@ import { useUser } from '../../context/UserContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { formatMoney, convertFromUsd, lineTotalLocal, subtotalLocal } from '../../lib/currency';
 import { getSessionId } from '../../lib/session';
+import { customerAuthHeader } from '../../lib/auth-header';
 import { supabase } from '../../lib/supabase';
 import SquarePaymentForm from '../../components/SquarePaymentForm';
 import PhoneInput from '../../components/PhoneInput';
@@ -350,7 +351,7 @@ export default function CheckoutPage() {
     try {
       const res = await fetch('/api/paystack/initialize', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await customerAuthHeader()) },
         body: JSON.stringify({
           items: items.map(i => ({ id: i.id, size: i.size, quantity: i.quantity, colourId: i.colourId ?? null })),
           shipping,
