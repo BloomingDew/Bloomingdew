@@ -9,6 +9,8 @@
 // endpoint (/render/image/public/) instead: still resized and compressed per
 // device (a test frame dropped 644KB -> 81KB), but consuming zero Vercel
 // image quota, so a traffic spike can never blank the catalogue again.
+import { isSizedUrl, sizedVariantUrl } from './sized-images';
+
 export default function imageLoader({
   src,
   width,
@@ -18,6 +20,10 @@ export default function imageLoader({
   width: number;
   quality?: number;
 }): string {
+  // Photos uploaded as ready-made sizes: pick the nearest file, no resizing
+  // service involved (see lib/sized-images.ts).
+  if (isSizedUrl(src)) return sizedVariantUrl(src, width);
+  // Older photos, until the one-time conversion has run.
   if (src.includes('/storage/v1/object/public/')) {
     const joined = src.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/');
     // resize=contain is essential: with only a width, Supabase keeps the

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdmin, supabaseService } from '../../../../lib/admin-server';
 import { logActivity } from '../../../../lib/activity';
+import { storagePathsForUrl } from '../../../../lib/sized-images';
 
 // Admin product writes. products/product_images/product_size_inventory are
 // RLS select-only for browser clients, so every write must run here under the
@@ -84,11 +85,6 @@ async function writeInventory(
   return null;
 }
 
-const storagePathFromUrl = (url: string): string | null => {
-  const marker = '/product-image/';
-  const idx = url.indexOf(marker);
-  return idx !== -1 ? url.slice(idx + marker.length) : null;
-};
 
 // POST — create a product with its images, size inventory, and colours.
 export async function POST(req: NextRequest) {
@@ -272,8 +268,7 @@ export async function DELETE(req: NextRequest) {
       const keep = new Set((stillUsed || []).map(r => r.url as string));
       const paths = urls
         .filter(u => !keep.has(u))
-        .map(u => storagePathFromUrl(u))
-        .filter((p): p is string => p !== null);
+        .flatMap(u => storagePathsForUrl(u));
       if (paths.length > 0) {
         const { error: storageError } = await supabaseService.storage.from('product-image').remove(paths);
         if (storageError) {

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession, supabaseAuth } from '../../../../lib/supabase-admin';
 import { supabase } from '../../../../lib/supabase';
-import { compressImage } from '../../../../lib/compressImage';
+import { uploadSizedImage, removeImageByUrl } from '../../../../lib/uploadSizedImage';
 import { toast } from '../../../../components/Toast';
 import { STOCKED_SIZES } from '../../../../lib/sizes';
 
@@ -68,17 +68,12 @@ export default function NewProductPage() {
     const slots = Math.max(0, MAX_IMAGES - images.length);
     const selected = Array.from(files).slice(0, slots);
     const uploaded = await Promise.all(selected.map(async (file) => {
-      const compressed = await compressImage(file);
-      const ext = compressed.name.split('.').pop()?.toLowerCase();
-      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
       try {
-        const { error } = await supabaseAuth.storage.from('product-image').upload(fileName, compressed);
-        if (error) return null;
+        const { url } = await uploadSizedImage(supabaseAuth, file);
+        return { url, alt_text: form.name || file.name, path: url, colourIndex: null };
       } catch {
         return null;
       }
-      const { data } = supabaseAuth.storage.from('product-image').getPublicUrl(fileName);
-      return { url: data.publicUrl, alt_text: form.name || file.name, path: fileName, colourIndex: null };
     }));
     const successful = uploaded.filter((u): u is NonNullable<typeof u> => u !== null);
     if (successful.length > 0) setImages(prev => [...prev, ...successful].slice(0, MAX_IMAGES));
@@ -97,7 +92,7 @@ export default function NewProductPage() {
   const removeImage = async (index: number) => {
     const img = images[index];
     if (img?.path) {
-      await supabaseAuth.storage.from('product-image').remove([img.path]);
+      await removeImageByUrl(supabaseAuth, img.url);
     }
     setImages(prev => prev.filter((_, i) => i !== index));
   };

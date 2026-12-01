@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { getSession, supabaseAuth } from '../../../lib/supabase-admin';
 import { supabase } from '../../../lib/supabase';
 import { formatAdminPrice } from '../../../lib/adminCurrency';
-import { compressImage } from '../../../lib/compressImage';
+import { uploadSizedImage, removeImageByUrl } from '../../../lib/uploadSizedImage';
 import { toast } from '../../../components/Toast';
 
 type Product = { id: number; name: string; price: number; featured: boolean; featured_position: number | null; product_images: { url: string }[] };
@@ -58,31 +58,19 @@ export default function MediaAdminPage() {
     setHeroImage(hero?.value ?? null);
   };
 
-  const extractStoragePath = (url: string): string | null => {
-    const marker = 'product-image/';
-    const idx = url.indexOf(marker);
-    return idx !== -1 ? url.slice(idx + marker.length) : null;
-  };
-
   const handleHeroImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingHero(true);
 
-    // The hero is the largest image slot on the site (half the viewport at
-    // full height), so keep more resolution than regular product uploads.
-    const compressed = await compressImage(file, { maxDimension: 2400, quality: 0.9 });
-    const ext = compressed.name.split('.').pop()?.toLowerCase();
-    const fileName = `hero-image-${Date.now()}.${ext}`;
-    const { error: uploadError } = await supabaseAuth.storage.from('product-image').upload(fileName, compressed, { upsert: true });
-
-    if (uploadError) {
-      toast(`Upload failed: ${uploadError.message}`, 'error');
+    let urlData: { publicUrl: string };
+    try {
+      urlData = { publicUrl: (await uploadSizedImage(supabaseAuth, file)).url };
+    } catch (uploadError) {
+      toast(`Upload failed: ${uploadError instanceof Error ? uploadError.message : 'please try again'}`, 'error');
       setUploadingHero(false);
       return;
     }
-
-    const { data: urlData } = supabaseAuth.storage.from('product-image').getPublicUrl(fileName);
     const res = await fetch('/api/admin/site-settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -114,8 +102,7 @@ export default function MediaAdminPage() {
       return;
     }
     if (heroImage) {
-      const path = extractStoragePath(heroImage);
-      if (path) await supabaseAuth.storage.from('product-image').remove([path]);
+      await removeImageByUrl(supabaseAuth, heroImage);
     }
     setHeroImage(null);
   };
@@ -141,19 +128,14 @@ export default function MediaAdminPage() {
     if (!file) return;
     setUploadingAbout(true);
 
-    const compressed = await compressImage(file);
-    const ext = compressed.name.split('.').pop()?.toLowerCase();
-    const fileName = `about-image-${Date.now()}.${ext}`;
-    const { error: uploadError } = await supabaseAuth.storage.from('product-image').upload(fileName, compressed, { upsert: true });
-
-    if (uploadError) {
-      toast(`Upload failed: ${uploadError.message}`, 'error');
+    let publicUrl: string;
+    try {
+      publicUrl = (await uploadSizedImage(supabaseAuth, file)).url;
+    } catch (uploadError) {
+      toast(`Upload failed: ${uploadError instanceof Error ? uploadError.message : 'please try again'}`, 'error');
       setUploadingAbout(false);
       return;
     }
-
-    const { data: urlData } = supabaseAuth.storage.from('product-image').getPublicUrl(fileName);
-    const publicUrl = urlData.publicUrl;
 
     const res = await fetch('/api/admin/site-settings', {
       method: 'POST',
@@ -188,11 +170,8 @@ export default function MediaAdminPage() {
       return;
     }
     if (aboutImage) {
-      const path = extractStoragePath(aboutImage);
-      if (path) {
-        const { error } = await supabaseAuth.storage.from('product-image').remove([path]);
-        if (error) console.error('Storage delete error:', error.message);
-      }
+      const removeError = await removeImageByUrl(supabaseAuth, aboutImage);
+      if (removeError) console.error('Storage delete error:', removeError);
     }
     setAboutImage(null);
   };

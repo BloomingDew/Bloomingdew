@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdmin, getAdminUser, supabaseService } from '../../../../lib/admin-server';
+import { storagePathsForUrl } from '../../../../lib/sized-images';
 
 // Admin product_images writes (RLS select-only for browser clients).
 
@@ -7,11 +8,6 @@ const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status
 
 const MAX_IMAGES = 12;
 
-const storagePathFromUrl = (url: string): string | null => {
-  const marker = '/product-image/';
-  const idx = url.indexOf(marker);
-  return idx !== -1 ? url.slice(idx + marker.length) : null;
-};
 
 // POST — insert one image row, returns the created row.
 export async function POST(req: NextRequest) {
@@ -98,14 +94,14 @@ export async function DELETE(req: NextRequest) {
   }
 
   const url = deleted[0].url as string | null;
-  const path = url ? storagePathFromUrl(url) : null;
+  const paths = url ? storagePathsForUrl(url) : [];
   let warning: string | undefined;
-  if (url && path) {
+  if (url && paths.length > 0) {
     // Keep the file if another product photo still points at it.
     const { count, error: countError } = await supabaseService
       .from('product_images').select('id', { count: 'exact', head: true }).eq('url', url);
     if (!countError && (count ?? 0) === 0) {
-      const { error: storageError } = await supabaseService.storage.from('product-image').remove([path]);
+      const { error: storageError } = await supabaseService.storage.from('product-image').remove(paths);
       if (storageError) {
         console.error('[product-images] storage cleanup failed:', storageError.message);
         warning = 'Photo removed from the product, but its file could not be deleted from storage.';

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession, supabaseAuth } from '../../../../lib/supabase-admin';
 import { supabase } from '../../../../lib/supabase';
-import { compressImage } from '../../../../lib/compressImage';
+import { uploadSizedImage, removeImageByUrl } from '../../../../lib/uploadSizedImage';
 import { toast } from '../../../../components/Toast';
 import { STOCKED_SIZES } from '../../../../lib/sizes';
 
@@ -150,19 +150,17 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
     for (const file of files) {
       if (count >= MAX_IMAGES) { skipped++; continue; }
       try {
-        const compressed = await compressImage(file);
-        const ext = compressed.name.split('.').pop()?.toLowerCase();
-        const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error: uploadError } = await supabaseAuth.storage.from('product-image').upload(fileName, compressed);
-        if (uploadError) {
-          failures.push(`${file.name}: ${uploadError.message}`);
+        let uploadedUrl: string;
+        try {
+          uploadedUrl = (await uploadSizedImage(supabaseAuth, file)).url;
+        } catch (uploadError) {
+          failures.push(`${file.name}: ${uploadError instanceof Error ? uploadError.message : 'upload failed'}`);
           continue;
         }
-        const { data } = supabaseAuth.storage.from('product-image').getPublicUrl(fileName);
         const res = await fetch('/api/admin/product-images', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ productId: parseInt(id), url: data.publicUrl, altText: form.name }),
+          body: JSON.stringify({ productId: parseInt(id), url: uploadedUrl, altText: form.name }),
         });
         if (res.ok) {
           const { image } = await res.json();
@@ -170,7 +168,7 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
           setImages(prev => [...prev, image]);
         } else {
           // DB row failed — remove the just-uploaded, unreferenced file.
-          await supabaseAuth.storage.from('product-image').remove([fileName]);
+          await removeImageByUrl(supabaseAuth, uploadedUrl);
           const { error: msg } = await res.json().catch(() => ({ error: 'Unknown error' }));
           failures.push(`${file.name}: ${msg}`);
         }
