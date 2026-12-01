@@ -420,7 +420,7 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
 
   return (
     <div>
-      <div style={{ maxWidth: '860px', margin: '0 auto', padding: '3rem 2rem' }}>
+      <div className="adm-legacy" style={{ maxWidth: '860px' }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', marginBottom: '2.5rem', gap: '1rem' }}>
           <div style={{ flex: 1 }}>
             <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.3rem' }}>Edit Product</h2>

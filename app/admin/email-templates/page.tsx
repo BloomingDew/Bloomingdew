@@ -155,8 +155,8 @@ export default function EmailTemplatesPage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#F5F5F5' }}>
-      <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '3rem 2rem' }}>
+    <div>
+      <div className="adm-legacy" style={{ maxWidth: '1100px' }}>
         <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.8rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.5rem' }}>
           Email Templates
         </h1>

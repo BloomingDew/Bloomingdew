@@ -157,7 +157,7 @@ export default function EnquiriesPage() {
 
   return (
     <div>
-      <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '3rem 2rem' }}>
+      <div className="adm-legacy" style={{ maxWidth: '1000px' }}>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
           <div>

@@ -254,7 +254,7 @@ export default function NewProductPage() {
 
   return (
     <div>
-      <div style={{ maxWidth: '860px', margin: '0 auto', padding: '3rem 2rem' }}>
+      <div className="adm-legacy" style={{ maxWidth: '860px' }}>
         <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '2.5rem' }}>
           Add New Product
         </h2>

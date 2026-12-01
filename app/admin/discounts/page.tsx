@@ -99,7 +99,7 @@ export default function DiscountsPage() {
 
   return (
     <div>
-      <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '3rem 2rem' }}>
+      <div className="adm-legacy" style={{ maxWidth: '1000px' }}>
 
         <div style={{ marginBottom: '1.5rem' }}>
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>Discount Codes</h2>

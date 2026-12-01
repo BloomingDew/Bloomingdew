@@ -273,7 +273,7 @@ export default function MediaAdminPage() {
 
   return (
     <div>
-      <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '3rem 2rem' }}>
+      <div className="adm-legacy" style={{ maxWidth: '1100px' }}>
         <div style={{ marginBottom: '2.5rem' }}>
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>
             Media & Content
