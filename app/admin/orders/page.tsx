@@ -9,6 +9,7 @@ import { useAdminCounts } from '../../../components/admin/AdminShell';
 import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
 import StatusPill, { ORDER_STATUSES, ORDER_STATUS_LABELS } from '../../../components/admin/StatusPill';
 import SlideOver from '../../../components/admin/SlideOver';
+import Dialog from '../../../components/admin/Dialog';
 import Icon from '../../../components/admin/icons';
 
 type Order = {
@@ -110,6 +111,9 @@ function OrdersScreen() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelInstant, setPanelInstant] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
+  // Marking an order shipped can email the customer, so it always asks first.
+  // Holds the order ids waiting for that answer.
+  const [shipAsk, setShipAsk] = useState<{ ids: string[]; bulk: boolean } | null>(null);
 
   useEffect(() => {
     getSession().then(s => {
@@ -196,13 +200,18 @@ function OrdersScreen() {
     });
   };
 
-  const applyBulkStatus = async () => {
+  // Bulk "Apply". Shipped goes through the ask-first dialog instead of the
+  // plain confirmation, because it can email every customer selected.
+  const startBulkStatus = () => {
     if (selected.length === 0) return;
+    if (bulkStatus === 'shipped') { setShipAsk({ ids: selected, bulk: true }); return; }
     const count = `${selected.length} order${selected.length !== 1 ? 's' : ''}`;
-    const emailNote = bulkStatus === 'shipped'
-      ? '\n\nEach customer whose order is not already shipped will be emailed a shipping notification.'
-      : '';
-    if (!window.confirm(`Set ${count} to "${ORDER_STATUS_LABELS[bulkStatus]}"?${emailNote}`)) return;
+    if (!window.confirm(`Set ${count} to "${ORDER_STATUS_LABELS[bulkStatus]}"?`)) return;
+    applyBulkStatus(false);
+  };
+
+  const applyBulkStatus = async (sendEmails: boolean) => {
+    if (selected.length === 0) return;
     const res = await fetch('/api/admin/orders', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -228,7 +237,10 @@ function OrdersScreen() {
     // Keep the "to ship" badge in the menu in step.
     refreshCounts();
 
-    if (bulkStatus === 'shipped' && changedIds.length > 0) {
+    if (bulkStatus === 'shipped' && changedIds.length > 0 && !sendEmails) {
+      toast(`${changedIds.length} order${changedIds.length !== 1 ? 's' : ''} marked as shipped. No emails were sent.`, 'success');
+    }
+    if (bulkStatus === 'shipped' && changedIds.length > 0 && sendEmails) {
       const failures: string[] = [];
       for (const orderId of changedIds) {
         const tv = trackingValues[orderId];
@@ -257,7 +269,15 @@ function OrdersScreen() {
     return true;
   };
 
-  const updateStatus = async (orderId: string, status: string) => {
+  // Every status control in the panel comes through here.
+  const requestStatus = (orderId: string, status: string) => {
+    const order = orders.find(o => o.id === orderId);
+    if (!order || order.status === status || statusBusy) return;
+    if (status === 'shipped') { setShipAsk({ ids: [orderId], bulk: false }); return; }
+    updateStatus(orderId, status, false);
+  };
+
+  const updateStatus = async (orderId: string, status: string, sendEmail: boolean) => {
     const order = orders.find(o => o.id === orderId);
     if (!order || order.status === status || statusBusy) return;
     setStatusBusy(true);
@@ -267,7 +287,10 @@ function OrdersScreen() {
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status } : o));
     refreshCounts();
 
-    if (status === 'shipped') {
+    if (status === 'shipped' && !sendEmail) {
+      toast(`Order ${ref(orderId)} marked as shipped. No email was sent.`, 'success');
+    }
+    if (status === 'shipped' && sendEmail) {
       // Use trackingValues (live typed values) if available; the server falls
       // back to the saved tracking details otherwise.
       const err = await sendShippingEmail(orderId, trackingValues[orderId]);
@@ -566,7 +589,7 @@ function OrdersScreen() {
           >
             {ORDER_STATUSES.map(s => <option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>)}
           </select>
-          <button type="button" className="adm-btn adm-btn--accent" onClick={applyBulkStatus}>Apply</button>
+          <button type="button" className="adm-btn adm-btn--accent" onClick={startBulkStatus}>Apply</button>
           <button type="button" className="adm-btn adm-btn--quiet adm-bulkbar-clear" onClick={() => setSelected([])}>Clear</button>
         </div>
       )}
@@ -575,6 +598,7 @@ function OrdersScreen() {
         open={panelOpen && !!panelOrder}
         instant={panelInstant}
         contentKey={panelId}
+        suspended={shipAsk !== null}
         onClose={closePanel}
         title={panelOrder ? `Order ${ref(panelOrder.id)}` : 'Order'}
         headerActions={panelOrder && filtered.length > 1 && (
@@ -595,24 +619,24 @@ function OrdersScreen() {
                 className="adm-select"
                 value={panelOrder.status}
                 disabled={statusBusy}
-                onChange={e => updateStatus(panelOrder.id, e.target.value)}
+                onChange={e => requestStatus(panelOrder.id, e.target.value)}
               >
                 {ORDER_STATUSES.map(s => <option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>)}
               </select>
             </label>
             {panelOrder.status === 'paid' && (
-              <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 180px' }} disabled={statusBusy} onClick={() => updateStatus(panelOrder.id, 'shipped')}>
+              <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 180px' }} disabled={statusBusy} onClick={() => requestStatus(panelOrder.id, 'shipped')}>
                 {statusBusy ? 'Saving…' : 'Mark as shipped'}
               </button>
             )}
             {panelOrder.status === 'shipped' && (
-              <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 180px' }} disabled={statusBusy} onClick={() => updateStatus(panelOrder.id, 'delivered')}>
+              <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 180px' }} disabled={statusBusy} onClick={() => requestStatus(panelOrder.id, 'delivered')}>
                 {statusBusy ? 'Saving…' : 'Mark as delivered'}
               </button>
             )}
             {panelOrder.status === 'paid' && (
               <p className="adm-help" style={{ flex: '1 1 100%' }}>
-                Marking it shipped emails the customer straight away, with the tracking details above if you have added them.
+                You will be asked whether to email the customer before anything is sent.
               </p>
             )}
           </>
@@ -640,7 +664,107 @@ function OrdersScreen() {
           )}
         />}
       </SlideOver>
+
+      <ShipDialog
+        ask={shipAsk}
+        orders={orders}
+        trackingValues={trackingValues}
+        onCancel={() => setShipAsk(null)}
+        onAnswer={sendEmail => {
+          const ask = shipAsk;
+          setShipAsk(null);
+          if (!ask) return;
+          if (ask.bulk) applyBulkStatus(sendEmail);
+          else updateStatus(ask.ids[0], 'shipped', sendEmail);
+        }}
+      />
     </div>
+  );
+}
+
+// "Mark as shipped" always asks first: who would be emailed, with which
+// tracking details, and whether to send the email at all.
+function ShipDialog({ ask, orders, trackingValues, onCancel, onAnswer }: {
+  ask: { ids: string[]; bulk: boolean } | null;
+  orders: Order[];
+  trackingValues: Record<string, { number: string; url: string }>;
+  onCancel: () => void;
+  onAnswer: (sendEmail: boolean) => void;
+}) {
+  // Keep the last question on screen while the dialog fades out.
+  const [shown, setShown] = useState(ask);
+  if (ask && ask !== shown) setShown(ask);
+  const current = ask ?? shown;
+
+  // Orders already shipped are left alone by the server and not emailed.
+  const rows = (current?.ids ?? [])
+    .map(id => orders.find(o => o.id === id))
+    .filter((o): o is Order => !!o && o.status !== 'shipped')
+    .map(o => ({
+      id: o.id,
+      email: o.customer_email?.trim() || '',
+      number: (trackingValues[o.id]?.number ?? o.tracking_number ?? '').trim(),
+      url: (trackingValues[o.id]?.url ?? o.tracking_url ?? '').trim(),
+    }));
+  const n = rows.length;
+  const single = !current?.bulk && n === 1 ? rows[0] : null;
+  const missingEmail = rows.filter(r => !r.email).length;
+
+  return (
+    <Dialog
+      open={ask !== null}
+      onClose={onCancel}
+      title={single ? `Mark order ${ref(single.id)} as shipped?` : `Mark ${num(n)} ${plural(n, 'order', 'orders')} as shipped?`}
+      actions={n === 0 ? (
+        <button type="button" className="adm-btn adm-btn--secondary" onClick={onCancel}>Close</button>
+      ) : (
+        <>
+          <button type="button" className="adm-btn adm-btn--primary" onClick={() => onAnswer(true)}>
+            Mark shipped and email {n === 1 ? 'customer' : 'customers'}
+          </button>
+          <button type="button" className="adm-btn adm-btn--secondary" onClick={() => onAnswer(false)}>
+            Mark shipped, no email
+          </button>
+          <button type="button" className="adm-btn adm-btn--quiet" onClick={onCancel}>Cancel</button>
+        </>
+      )}
+    >
+      {n === 0 ? (
+        <p>{current && current.ids.length > 0 ? 'The selected orders are already marked as shipped.' : ''}</p>
+      ) : single ? (
+        <>
+          <div className="adm-kv"><span>Email goes to</span><span className="adm-wrap" style={{ flexShrink: 1 }}>{single.email || 'no email address on this order'}</span></div>
+          <div className="adm-kv"><span>Tracking number</span><span className="adm-wrap" style={{ flexShrink: 1 }}>{single.number || 'not added'}</span></div>
+          <div className="adm-kv"><span>Tracking link</span><span className="adm-wrap" style={{ flexShrink: 1 }}>{single.url || 'not added'}</span></div>
+          {!single.number && !single.url && (
+            <p className="adm-help" style={{ marginTop: '0.5rem' }}>The email would go out without tracking details. Cancel to add them first.</p>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="adm-help" style={{ marginBottom: '0.5rem' }}>
+            {current && current.ids.length > n ? `${num(current.ids.length - n)} already shipped and left as they are. ` : ''}
+            Each customer below would get the shipping email.
+          </p>
+          <ul className="adm-list" style={{ maxHeight: '240px', overflowY: 'auto' }}>
+            {rows.map(r => (
+              <li key={r.id} style={{ display: 'block' }}>
+                <span className="adm-num" style={{ fontWeight: 500 }}>{ref(r.id)}</span>{' '}
+                <span className="adm-wrap">{r.email || 'no email address'}</span>
+                <span className="adm-help adm-wrap" style={{ display: 'block' }}>
+                  {r.number || r.url ? `Tracking: ${[r.number, r.url].filter(Boolean).join(' · ')}` : 'No tracking details'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {missingEmail > 0 && n > 0 && (
+        <p className="adm-warn" style={{ marginTop: '0.5rem', fontSize: '0.875rem' }}>
+          {missingEmail === 1 && n === 1 ? 'This order has no email address, so no email can be sent.' : `${num(missingEmail)} of these have no email address and cannot be emailed.`}
+        </p>
+      )}
+    </Dialog>
   );
 }
 
