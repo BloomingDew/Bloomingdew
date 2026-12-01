@@ -472,7 +472,7 @@ export async function sendCustomRequestEmails(payload: CustomRequestPayload): Pr
     from: FROM_EMAIL,
     // Replying to the notification should reach the customer, not ourselves.
     replyTo: payload.email,
-    to: CONTACT_EMAIL,
+    to: studioRecipients(),
     subject: `Custom request — ${fullName || payload.email}`,
     html,
   });
@@ -502,6 +502,74 @@ function notificationRecipients(): string[] {
     console.warn('[email] ORDER_NOTIFICATION_EMAILS is not set — no studio order notification will be sent');
   }
   return list;
+}
+
+// Who hears about a new enquiry: the same people who get order notifications,
+// plus the shared studio inbox so a message is never sent to nobody.
+function studioRecipients(): string[] {
+  const raw = process.env.ORDER_NOTIFICATION_EMAILS;
+  const list = (raw || '').split(',').map(s => s.trim()).filter(Boolean);
+  return [...new Set([...list, CONTACT_EMAIL].map(a => a.toLowerCase()))];
+}
+
+export type EnquiryNotificationPayload = {
+  firstName: string;
+  lastName?: string | null;
+  email: string;
+  phone?: string | null;
+  subject?: string | null;
+  message: string;
+};
+
+// Tells the studio a contact-form message has arrived. Custom and
+// made-to-order requests have their own notification above; before this,
+// an ordinary message only appeared in the admin and could sit unread for
+// months.
+export async function sendEnquiryNotificationEmail(payload: EnquiryNotificationPayload): Promise<boolean> {
+  const fullName = [payload.firstName, payload.lastName].filter(Boolean).join(' ');
+  const details = detailRows([
+    ['Name', fullName],
+    ['Email', payload.email],
+    ['Phone', payload.phone],
+    ['Subject', payload.subject],
+  ]);
+  const html = shell({
+    eyebrow: 'New message',
+    heading: payload.subject || fullName || 'New message',
+    preheader: `${fullName || payload.email}: ${payload.message.slice(0, 110).replace(/\s+/g, ' ')}`,
+    contentHtml: `
+      <p style="margin:0 0 4px;font-family:${SANS};font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:${BRAND.muted};">Their message</p>
+      <p style="margin:0;font-family:${SANS};font-size:15px;line-height:1.85;color:${BRAND.body};">${escapeHtml(payload.message).replace(/\n/g, '<br>')}</p>
+      ${details}
+      ${button('Open in admin', 'https://admin.bloomingdew.com/admin/enquiries')}
+      <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">Reply directly to this email to reach ${escapeHtml(payload.firstName)}.</p>`,
+  });
+  return deliver('enquiry notification', {
+    from: FROM_EMAIL,
+    replyTo: payload.email,
+    to: studioRecipients(),
+    subject: `New message — ${fullName || payload.email}`,
+    html,
+  });
+}
+
+// Tells the studio someone joined the newsletter list from the home page.
+export async function sendNewsletterSignupNotificationEmail(subscriberEmail: string): Promise<boolean> {
+  const html = shell({
+    eyebrow: 'Newsletter',
+    heading: 'New newsletter sign-up',
+    preheader: `${subscriberEmail} joined the list`,
+    contentHtml: `
+      ${detailRows([['Email', subscriberEmail]])}
+      ${button('Open in admin', 'https://admin.bloomingdew.com/admin/enquiries')}
+      <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">No reply is needed. This address asked to hear about new collections.</p>`,
+  });
+  return deliver('newsletter sign-up notification', {
+    from: FROM_EMAIL,
+    to: studioRecipients(),
+    subject: `Newsletter sign-up — ${subscriberEmail}`,
+    html,
+  });
 }
 
 export type OrderNotificationPayload = OrderConfirmationPayload & {
