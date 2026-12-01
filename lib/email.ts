@@ -553,6 +553,25 @@ export async function sendEnquiryNotificationEmail(payload: EnquiryNotificationP
   });
 }
 
+// Tells the studio someone joined the newsletter list from the home page.
+export async function sendNewsletterSignupNotificationEmail(subscriberEmail: string): Promise<boolean> {
+  const html = shell({
+    eyebrow: 'Newsletter',
+    heading: 'New newsletter sign-up',
+    preheader: `${subscriberEmail} joined the list`,
+    contentHtml: `
+      ${detailRows([['Email', subscriberEmail]])}
+      ${button('Open in admin', 'https://admin.bloomingdew.com/admin/enquiries')}
+      <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">No reply is needed. This address asked to hear about new collections.</p>`,
+  });
+  return deliver('newsletter sign-up notification', {
+    from: FROM_EMAIL,
+    to: studioRecipients(),
+    subject: `Newsletter sign-up — ${subscriberEmail}`,
+    html,
+  });
+}
+
 export type OrderNotificationPayload = OrderConfirmationPayload & {
   orderId?: string | null;
   customerPhone?: string | null;
