@@ -31,11 +31,14 @@ const faqs = [
     category: 'Custom Orders',
     questions: [
       { q: 'How does the custom service work?', a: 'Fill in the enquiry form on our Custom page with your vision — occasion, silhouette, fabric preferences, and budget. We\'ll be in touch within 48 hours to discuss details and agree on a design before anything is made.' },
-      { q: 'How much does a custom piece cost?', a: 'Pricing depends on the complexity of the garment, fabric choice, and timeline. Most custom pieces start from ₦50,000. Once we understand your vision, we\'ll provide a quote before you commit to anything.' },
+      { q: 'How much does a custom piece cost?', a: 'Pricing depends on the complexity of the garment, fabric choice, and timeline, so every custom piece is quoted individually. Once we understand your vision, we\'ll send you a quote in your own currency before you commit to anything.' },
       { q: 'Can I request a specific fabric or colour?', a: 'Absolutely. We work with a range of natural and luxury fabrics. Share your preferences in your enquiry and we\'ll let you know what\'s available and suggest alternatives if needed.' },
     ],
   },
 ];
+
+// Stable ids for aria-controls / aria-labelledby.
+const FAQ_KEYS = faqs.flatMap(section => section.questions.map(item => `${section.category}-${item.q}`));
 
 export default function FAQPage() {
   const [openItem, setOpenItem] = useState<string | null>(null);
@@ -80,7 +83,7 @@ export default function FAQPage() {
           margin: '0 auto',
           lineHeight: 1.8,
         }}>
-          Can't find what you're looking for?{' '}
+          Can&apos;t find what you&apos;re looking for?{' '}
           <a href="/contact" style={{ color: '#C9A882', borderBottom: '1px solid #C9A882' }}>
             Get in touch
           </a>
@@ -107,57 +110,73 @@ export default function FAQPage() {
               {section.questions.map((item) => {
                 const key = `${section.category}-${item.q}`;
                 const isOpen = openItem === key;
+                const index = FAQ_KEYS.indexOf(key);
 
                 return (
                   <div key={key} style={{ borderBottom: '1px solid #E8DDD3' }}>
-                    <button
-                      onClick={() => toggle(key)}
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '1.3rem 0',
-                        background: 'none',
-                        border: 'none',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        gap: '1rem',
-                      }}
-                    >
-                      <span style={{
-                        fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.92rem',
-                        fontWeight: 400,
-                        color: '#2C2C2C',
-                        lineHeight: 1.5,
-                      }}>
-                        {item.q}
-                      </span>
-                      <span style={{
-                        color: '#C9A882',
-                        fontSize: '1.1rem',
-                        flexShrink: 0,
-                        transition: 'transform 0.2s',
-                        transform: isOpen ? 'rotate(45deg)' : 'rotate(0deg)',
-                        display: 'inline-block',
-                      }}>
-                        +
-                      </span>
-                    </button>
+                    <h3 style={{ fontFamily: 'inherit', fontWeight: 'inherit' }}>
+                      <button
+                        type="button"
+                        id={`faq-q-${index}`}
+                        onClick={() => toggle(key)}
+                        aria-expanded={isOpen}
+                        aria-controls={`faq-a-${index}`}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '1.1rem 0',
+                          minHeight: '56px',
+                          textAlign: 'left',
+                          gap: '1rem',
+                        }}
+                      >
+                        <span style={{
+                          fontFamily: "'Jost', sans-serif",
+                          fontSize: '0.95rem',
+                          fontWeight: 400,
+                          color: '#2C2C2C',
+                          lineHeight: 1.5,
+                        }}>
+                          {item.q}
+                        </span>
+                        <span aria-hidden="true" className="acc-icon" style={{
+                          color: '#C9A882',
+                          fontSize: '1.1rem',
+                          flexShrink: 0,
+                          display: 'inline-block',
+                        }}>
+                          +
+                        </span>
+                      </button>
+                    </h3>
 
-                    {isOpen && (
-                      <p style={{
-                        fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.88rem',
-                        fontWeight: 300,
-                        color: '#5C5450',
-                        lineHeight: 1.9,
-                        paddingBottom: '1.5rem',
-                      }}>
-                        {item.a}
-                      </p>
-                    )}
+                    {/* The answer stays in the document (so it is in the HTML
+                        a search engine reads) and is hidden, not removed,
+                        while closed; inert keeps it out of the tab order. */}
+                    <div
+                      id={`faq-a-${index}`}
+                      role="region"
+                      aria-labelledby={`faq-q-${index}`}
+                      className="acc-panel"
+                      data-open={isOpen}
+                      inert={!isOpen}
+                    >
+                      <div>
+                        <p style={{
+                          fontFamily: "'Jost', sans-serif",
+                          fontSize: '0.92rem',
+                          fontWeight: 300,
+                          color: '#5C5450',
+                          lineHeight: 1.9,
+                          paddingBottom: '1.5rem',
+                          maxWidth: '65ch',
+                        }}>
+                          {item.a}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 );
               })}

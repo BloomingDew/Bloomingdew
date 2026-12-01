@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '../../../lib/supabase';
-import PasswordInput from '../../../components/PasswordInput';
+import PasswordInput, { PASSWORD_MIN_LENGTH } from '../../../components/PasswordInput';
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -32,8 +32,8 @@ export default function ResetPasswordPage() {
     e.preventDefault();
     setError('');
 
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
+    if (password.length < PASSWORD_MIN_LENGTH) {
+      setError(`Password must be at least ${PASSWORD_MIN_LENGTH} characters.`);
       return;
     }
     if (password !== confirm) {
@@ -54,7 +54,7 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <div style={{ maxWidth: '440px', margin: '6rem auto', padding: '0 2rem 6rem' }}>
+    <div style={{ maxWidth: '440px', margin: '0 auto', padding: 'clamp(3rem, 9vw, 6rem) var(--gutter) var(--section-y)' }}>
       <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
         <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.5rem' }}>
           Set a New Password
@@ -65,7 +65,7 @@ export default function ResetPasswordPage() {
       </div>
 
       {done ? (
-        <div style={{ textAlign: 'center', padding: '2rem', border: '1px solid #E8DDD3', backgroundColor: '#FAF7F4' }}>
+        <div role="status" style={{ textAlign: 'center', padding: '2rem', border: '1px solid #E8DDD3', backgroundColor: '#FAF7F4' }}>
           <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#2C2C2C', marginBottom: '1rem' }}>
             Your password has been reset. Redirecting you to sign in…
           </p>
@@ -85,22 +85,22 @@ export default function ResetPasswordPage() {
       ) : (
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
           <div>
-            <label style={labelStyle}>New password</label>
-            <PasswordInput required value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} placeholder="At least 8 characters" />
+            <label htmlFor="reset-new-password" style={labelStyle}>New password</label>
+            <PasswordInput id="reset-new-password" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} required value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`} />
           </div>
           <div>
-            <label style={labelStyle}>Confirm new password</label>
-            <PasswordInput required value={confirm} onChange={e => setConfirm(e.target.value)} style={inputStyle} placeholder="Re-enter password" />
+            <label htmlFor="reset-confirm-new-password" style={labelStyle}>Confirm new password</label>
+            <PasswordInput id="reset-confirm-new-password" autoComplete="new-password" required value={confirm} onChange={e => setConfirm(e.target.value)} style={inputStyle} placeholder="Re-enter password" />
           </div>
 
           {error && (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B', textAlign: 'center' }}>
+            <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', textAlign: 'center' }}>
               {error}
             </p>
           )}
 
           <button type="submit" disabled={loading || hasSession === null} style={{
-            padding: '1.1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4',
+            minHeight: '54px', backgroundColor: '#2C2C2C', color: '#FAF7F4',
             fontFamily: "'Jost', sans-serif", fontSize: '0.78rem',
             letterSpacing: '0.18em', textTransform: 'uppercase',
             border: 'none', cursor: loading ? 'not-allowed' : 'pointer',
@@ -129,4 +129,5 @@ const inputStyle: React.CSSProperties = {
   backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3',
   color: '#2C2C2C', fontFamily: "'Jost', sans-serif",
   fontSize: '0.88rem', fontWeight: 300, outline: 'none',
+  minHeight: '48px', borderRadius: 0,
 };
