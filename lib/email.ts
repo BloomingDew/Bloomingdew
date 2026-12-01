@@ -433,7 +433,7 @@ export async function sendCustomRequestEmails(payload: CustomRequestPayload): Pr
       '{{occasion}}': payload.occasion || 'your occasion',
       '{{emailEyebrow}}': 'Request received',
       '{{emailHeading}}': 'We have your custom request.',
-      '{{emailPreheader}}': 'Our team will be in touch within 48 hours to talk through your piece.',
+      '{{emailPreheader}}': 'Our team will be in touch to talk through your piece.',
     },
     {},
   );
@@ -549,6 +549,55 @@ export async function sendEnquiryNotificationEmail(payload: EnquiryNotificationP
     replyTo: payload.email,
     to: studioRecipients(),
     subject: `New message — ${fullName || payload.email}`,
+    html,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Customer confirmations for the public forms
+//
+// The wording is fixed. Nothing the sender typed is echoed back except their
+// first name (escaped), because these go to whatever address was entered: a
+// form that mails a stranger text chosen by someone else is a spam relay.
+// ---------------------------------------------------------------------------
+
+// "We got your message" for the contact form.
+export async function sendEnquiryAcknowledgementEmail(params: { to: string; firstName: string }): Promise<boolean> {
+  const name = escapeHtml(params.firstName || 'there');
+  const html = shell({
+    eyebrow: 'Message received',
+    heading: 'We have your message.',
+    preheader: 'Thank you for getting in touch. Your message has reached us.',
+    contentHtml: `
+      ${prose(`Hello ${name},\n\nThank you for getting in touch with Bloomingdew. Your message has reached us and one of the team will be in touch.\n\nIf it is about an order you have already placed, replying to this email with your order number will help us find it quickly.`)}
+      ${button('Visit the shop', `${SITE}/shop`)}
+      <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">If you did not write to us, you can ignore this email.</p>`,
+  });
+  return deliver('enquiry acknowledgement', {
+    from: FROM_EMAIL,
+    replyTo: CONTACT_EMAIL,
+    to: params.to,
+    subject: 'We have your message — Bloomingdew',
+    html,
+  });
+}
+
+// "You're on the list" for the newsletter box.
+export async function sendNewsletterConfirmationEmail(to: string): Promise<boolean> {
+  const html = shell({
+    eyebrow: 'Newsletter',
+    heading: 'You are on the list.',
+    preheader: 'Thank you for joining. New collections and studio news will reach you here first.',
+    contentHtml: `
+      ${prose('Thank you for joining the Bloomingdew list. You will hear from us when a new collection arrives, and now and then with news from the studio.')}
+      ${button('See the collection', `${SITE}/shop`)}
+      <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">If you did not sign up, or would like to be removed, reply to this email and we will take you off the list.</p>`,
+  });
+  return deliver('newsletter confirmation', {
+    from: FROM_EMAIL,
+    replyTo: CONTACT_EMAIL,
+    to,
+    subject: 'You are on the list — Bloomingdew',
     html,
   });
 }

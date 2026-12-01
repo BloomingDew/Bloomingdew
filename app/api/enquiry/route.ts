@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit } from '../../../lib/rate-limit';
-import { sendCustomRequestEmails, sendEnquiryNotificationEmail, sendNewsletterSignupNotificationEmail } from '../../../lib/email';
+import { sendCustomRequestEmails, sendEnquiryNotificationEmail, sendNewsletterSignupNotificationEmail,
+  sendEnquiryAcknowledgementEmail, sendNewsletterConfirmationEmail, } from '../../../lib/email';
 import { issueFormToken, checkFormToken } from '../../../lib/form-token';
 
 const supabase = createClient(
@@ -94,6 +95,26 @@ export async function POST(req: NextRequest) {
   const type = ENQUIRY_TYPES.includes(requestedType) ? requestedType : 'contact';
   const measurements = cleanMeasurements(body.measurements);
 
+  // Has this address just written to us? Checked before saving, so the new row
+  // doesn't count itself. A confirmation goes to whatever address was typed, so
+  // each address gets at most one per ten minutes (and one newsletter welcome,
+  // ever): repeat submissions can't be used to flood somebody's inbox.
+  let confirmCustomer = true;
+  try {
+    let recent = supabase
+      .from('enquiries')
+      .select('id', { count: 'exact', head: true })
+      .eq('email', email)
+      .eq('type', type);
+    if (type !== 'newsletter') {
+      recent = recent.gte('created_at', new Date(Date.now() - 10 * 60 * 1000).toISOString());
+    }
+    const { count, error: recentError } = await recent;
+    if (recentError || (count ?? 0) > 0) confirmCustomer = false;
+  } catch {
+    confirmCustomer = false;
+  }
+
   const { error } = await supabase.from('enquiries').insert({
     type,
     first_name: firstName,
@@ -138,6 +159,13 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       console.error('[enquiry] newsletter notification failed:', err);
     }
+    if (confirmCustomer) {
+      try {
+        await sendNewsletterConfirmationEmail(email);
+      } catch (err) {
+        console.error('[enquiry] newsletter confirmation failed:', err);
+      }
+    }
   } else if (type === 'contact') {
     // Tell the studio a message is waiting.
     try {
@@ -151,6 +179,13 @@ export async function POST(req: NextRequest) {
       });
     } catch (err) {
       console.error('[enquiry] studio notification failed:', err);
+    }
+    if (confirmCustomer) {
+      try {
+        await sendEnquiryAcknowledgementEmail({ to: email, firstName });
+      } catch (err) {
+        console.error('[enquiry] customer acknowledgement failed:', err);
+      }
     }
   }
 

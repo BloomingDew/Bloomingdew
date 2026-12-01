@@ -68,7 +68,6 @@ export default function ContactPage() {
               { label: 'Email', value: 'info@bloomingdew.com', href: 'mailto:info@bloomingdew.com', external: false },
               { label: 'WhatsApp', value: 'Message us on WhatsApp', href: 'https://wa.me/2349062013707', external: true },
               { label: 'Instagram', value: '@bloomingdeww', href: 'https://www.instagram.com/bloomingdeww/', external: true },
-              { label: 'Response Time', value: 'We aim to reply within 48 hours', href: null, external: false },
             ].map(({ label, value, href, external }) => (
               <div key={label}>
                 <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.1rem' }}>
@@ -99,7 +98,7 @@ export default function ContactPage() {
           {sent ? (
             <div role="status" style={{ padding: '2rem', backgroundColor: '#FAF7F4', border: '1px solid #E8DDD3', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>Message sent.</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>We&apos;ll be in touch within 48 hours.</p>
+              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>We&apos;ll be in touch.</p>
             </div>
           ) : (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>

@@ -16,7 +16,7 @@ const COPY: Record<Outcome, { eyebrow: string; heading: string; body: string }> 
   confirmed: {
     eyebrow: 'Order Received',
     heading: 'Thank you for your order.',
-    body: "We've received your order and we're so excited to make something beautiful for you. You'll receive a confirmation email shortly, and we'll be in touch within 48 hours.",
+    body: "We've received your order and we're so excited to make something beautiful for you. You'll receive a confirmation email shortly, and we'll be in touch.",
   },
   confirming: {
     eyebrow: 'Payment Received',
