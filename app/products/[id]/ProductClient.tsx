@@ -1,58 +1,85 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'next/navigation';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useCart } from '../../../context/CartContext';
 import { useWishlist } from '../../../context/WishlistContext';
 import { useCurrency } from '../../../context/CurrencyContext';
-import { getProductById, type Product } from '../../../lib/products';
-import { getAvailableStock, getAllSizesStock } from '../../../lib/inventory';
+import { salePrice, type Product } from '../../../lib/products';
+import { getAllSizesStock } from '../../../lib/inventory';
 import { trackTikTok } from '../../../lib/tiktok';
 import { STOCKED_SIZES, SIZE_GUIDE } from '../../../lib/sizes';
+import { useOverlay } from '../../../components/useOverlay';
 
-const sizes = STOCKED_SIZES;
+type StockSnapshot = { key: string; sizes: Record<string, number> };
 
-export default function ProductClient() {
-  // The id comes from the route rather than props, so the server page above can
-  // own data fetching for metadata and structured data without passing it down.
-  const { id } = useParams<{ id: string }>();
-  const [product, setProduct] = useState<Product | null>(null);
-  const [loading, setLoading] = useState(true);
+// The product itself arrives as a prop from the server page, already in the
+// HTML. This component only adds what needs a browser: the selection state,
+// live stock, the bag and the wishlist.
+export default function ProductClient({ product }: { product: Product }) {
+  const sizes = product.sizes?.length ? product.sizes : STOCKED_SIZES;
+  const hasColours = product.has_colours && product.colours.length > 0;
+
+  // The first colour is chosen in the initial state rather than in an effect,
+  // so there is never a render (or a stock request) with "no colour" for a
+  // product that has colours. That request used to race the real one.
+  const [selectedColour, setSelectedColour] = useState<string | null>(
+    hasColours ? product.colours[0].id : null,
+  );
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'details' | 'care'>('details');
   const [addedMsg, setAddedMsg] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [stockError, setStockError] = useState('');
-  const [availableStock, setAvailableStock] = useState<number | null>(null);
   const [activeImage, setActiveImage] = useState(0);
-  const [selectedColour, setSelectedColour] = useState<string | null>(null);
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
-  const [sizeDropdownOpen, setSizeDropdownOpen] = useState(false);
-  const [allStock, setAllStock] = useState<Record<string, number>>({});
+  const [sizeListOpen, setSizeListOpen] = useState(false);
+  const [stock, setStock] = useState<StockSnapshot | null>(null);
+  const [stockTick, setStockTick] = useState(0);
+
   const { addItem } = useCart();
   const { addItem: wishlistAdd, removeItem: wishlistRemove, isWishlisted } = useWishlist();
   const { format } = useCurrency();
 
-  const [loadError, setLoadError] = useState(false);
+  const uid = useId();
+  const trackRef = useRef<HTMLDivElement>(null);
+  const sizeBoxRef = useRef<HTMLDivElement>(null);
+  const guideRef = useRef<HTMLDivElement>(null);
+  const guideCloseRef = useRef<HTMLButtonElement>(null);
+  const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const loadProduct = useCallback(() => {
-    setLoading(true);
-    setLoadError(false);
-    getProductById(Number(id))
-      .then((data) => setProduct(data))
-      .catch(() => setLoadError(true))
-      .finally(() => setLoading(false));
-  }, [id]);
+  const price = salePrice(product);
+  const onSale = product.discount > 0;
+  const wishlisted = isWishlisted(product.id);
 
-  useEffect(() => { loadProduct(); }, [loadProduct]);
+  // Stock is tracked per colourway (null for products without colours).
+  const stockColourId = hasColours ? selectedColour : null;
+  const stockKey = stockColourId ?? 'none';
+
+  // One request per colourway returns every size. Each response is tagged with
+  // the colour it was asked for and ignored if the shopper has moved on, so a
+  // slow reply for the previous colour can never overwrite the current one.
+  useEffect(() => {
+    if (product.made_to_order) return;
+    let cancelled = false;
+    getAllSizesStock(product.id, sizes, stockColourId).then(result => {
+      if (!cancelled) setStock({ key: stockKey, sizes: result });
+    });
+    return () => { cancelled = true; };
+    // `sizes` is derived from the product, which never changes for a mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product.id, product.made_to_order, stockColourId, stockKey, stockTick]);
+
+  // Stock for the colour on screen, or null while it is still loading. A
+  // snapshot for a different colour counts as "not loaded", never as truth.
+  const currentStock = !product.made_to_order && stock?.key === stockKey ? stock.sizes : null;
+  const stockFor = (size: string): number | null => currentStock?.[size] ?? null;
+  const availableStock = selectedSize ? stockFor(selectedSize) : null;
+  const soldOut = !product.made_to_order && availableStock === 0;
 
   // ViewContent — once per product, at the discounted price the shopper sees.
   useEffect(() => {
-    if (!product) return;
-    const price = product.discount > 0
-      ? product.price * (1 - product.discount / 100)
-      : product.price;
     trackTikTok('ViewContent', {
       contents: [{
         content_id: String(product.id),
@@ -64,347 +91,355 @@ export default function ProductClient() {
       value: Number(price.toFixed(2)),
       currency: 'USD',
     });
-    // Keyed on id so re-renders (size/colour changes) don't re-fire.
+    // Once per mount; the page remounts this component per product.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [product?.id]);
+  }, []);
 
-  // Close size dropdown on outside click
-  useEffect(() => {
-    if (!sizeDropdownOpen) return;
-    const handler = () => setSizeDropdownOpen(false);
-    document.addEventListener('click', handler);
-    return () => document.removeEventListener('click', handler);
-  }, [sizeDropdownOpen]);
+  useEffect(() => () => { if (addedTimer.current) clearTimeout(addedTimer.current); }, []);
 
-  // Auto-select first colour when product loads
+  // Close the size list on an outside click or Escape.
   useEffect(() => {
-    if (product?.has_colours && product.colours.length > 0) {
-      setSelectedColour(product.colours[0].id);
-    }
-  }, [product]);
+    if (!sizeListOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!sizeBoxRef.current?.contains(e.target as Node)) setSizeListOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSizeListOpen(false);
+        sizeBoxRef.current?.querySelector<HTMLElement>('button')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [sizeListOpen]);
 
-  // Switching colour shows a different set of photos and a different set of
-  // stock, so clear the size choice rather than leaving one selected that may
-  // be sold out in the new colourway.
-  useEffect(() => {
-    setActiveImage(0);
-    setSelectedSize('');
+  useOverlay(sizeGuideOpen, () => setSizeGuideOpen(false), guideRef, guideCloseRef);
+
+  // Photos for the selected colourway; pieces without per-colour photos (or
+  // without colours) show the shared set.
+  const displayedImages = useMemo(() => {
+    if (!hasColours || !selectedColour) return product.images;
+    const forColour = product.images.filter(img => img.colour_id === selectedColour);
+    if (forColour.length > 0) return forColour;
+    const shared = product.images.filter(img => !img.colour_id);
+    return shared.length > 0 ? shared : product.images;
+  }, [product.images, hasColours, selectedColour]);
+
+  const chooseColour = (id: string) => {
+    if (id === selectedColour) return;
+    // A different colourway has different photos and different stock, so the
+    // size choice is cleared rather than left pointing at stale numbers.
+    setSelectedColour(id);
+    setSelectedSize(null);
     setStockError('');
-  }, [selectedColour]);
+    setActiveImage(0);
+    trackRef.current?.scrollTo({ left: 0 });
+  };
 
-  // Stock is tracked per colourway, so every lookup passes the selected colour
-  // (null for products without colours).
-  const stockColourId = product?.has_colours ? selectedColour : null;
+  const goToImage = (index: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    track.scrollTo({ left: index * track.clientWidth, behavior: reduce ? 'auto' : 'smooth' });
+    setActiveImage(index);
+  };
 
-  // Fetch all sizes stock when the product loads or the colour changes
-  useEffect(() => {
-    if (!product || product.made_to_order) return;
-    const productSizes = product.sizes || sizes;
-    getAllSizesStock(product.id, productSizes, stockColourId).then(setAllStock);
-  }, [product, stockColourId]);
-
-  // Fetch stock when size (or colour) is selected
-  useEffect(() => {
-    if (!product || !selectedSize) return;
-    if (product.made_to_order) { setAvailableStock(null); return; }
-    getAvailableStock(product.id, selectedSize, stockColourId).then(setAvailableStock);
-  }, [selectedSize, product, stockColourId]);
+  // The gallery is a native scroll-snap track, so a swipe moves it. This keeps
+  // the thumbnail highlight in step; it only sets state when the slide changes.
+  const onGalleryScroll = () => {
+    const track = trackRef.current;
+    if (!track || track.clientWidth === 0) return;
+    const index = Math.round(track.scrollLeft / track.clientWidth);
+    setActiveImage(prev => (prev === index ? prev : index));
+  };
 
   const handleAddToCart = async () => {
-    if (!product) return;
     setStockError('');
     // Require an explicit size choice — never silently default.
     if (!selectedSize) {
       setStockError('Please select a size first.');
+      setSizeListOpen(true);
       return;
     }
-    const salePriceUsd = product.discount > 0 ? product.price * (1 - product.discount / 100) : product.price;
+    setAdding(true);
     const result = await addItem({
-      id: product.id, name: product.name,
-      priceUsd: salePriceUsd,
-      originalPriceUsd: product.discount > 0 ? product.price : undefined,
+      id: product.id,
+      name: product.name,
+      priceUsd: price,
+      originalPriceUsd: onSale ? product.price : undefined,
       size: selectedSize,
-      quantity: 1, madeToOrder: product.made_to_order,
+      quantity: 1,
+      madeToOrder: product.made_to_order,
       colourId: stockColourId,
       colourName: stockColourId
         ? product.colours.find(c => c.id === stockColourId)?.name ?? null
         : null,
     });
+    setAdding(false);
+    // Either way the reservation picture has changed: read stock again.
+    setStockTick(t => t + 1);
     if (!result.success) {
       setStockError(result.message || 'Item unavailable.');
       return;
     }
     setAddedMsg(true);
-    setTimeout(() => setAddedMsg(false), 2000);
-    // Refresh stock
-    if (!product.made_to_order && selectedSize) {
-      getAvailableStock(product.id, selectedSize, stockColourId).then(setAvailableStock);
-      const productSizes = product.sizes || sizes;
-      getAllSizesStock(product.id, productSizes, stockColourId).then(setAllStock);
-    }
+    if (addedTimer.current) clearTimeout(addedTimer.current);
+    addedTimer.current = setTimeout(() => setAddedMsg(false), 2000);
   };
 
   const handleWishlist = () => {
-    if (!product) return;
-    isWishlisted(product.id)
-      ? wishlistRemove(product.id)
-      : wishlistAdd({ id: product.id, name: product.name, priceUsd: product.discount > 0 ? product.price * (1 - product.discount / 100) : product.price, originalPriceUsd: product.discount > 0 ? product.price : undefined, category: product.category });
+    if (wishlisted) wishlistRemove(product.id);
+    else wishlistAdd({
+      id: product.id,
+      name: product.name,
+      priceUsd: price,
+      originalPriceUsd: onSale ? product.price : undefined,
+      category: product.category,
+    });
   };
 
-  if (loading) return (
-    <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '3rem 2rem' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5rem' }}>
-        <div style={{ aspectRatio: '3/4', backgroundColor: '#E8DDD3' }} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingTop: '2rem' }}>
-          {[80, 50, 30, 100, 100].map((w, i) => (
-            <div key={i} style={{ height: '16px', backgroundColor: '#E8DDD3', width: `${w}%` }} />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-
-  if (loadError) return (
-    <div style={{ textAlign: 'center', padding: '8rem 2rem' }}>
-      <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.8rem', marginBottom: '1rem' }}>Something went wrong</h2>
-      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', marginBottom: '1.5rem' }}>
-        We couldn&apos;t load this piece. Please try again.
-      </p>
-      <button onClick={loadProduct} style={{
-        fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.15em',
-        textTransform: 'uppercase', padding: '0.8rem 2rem',
-        backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', cursor: 'pointer',
-      }}>
-        Try Again
-      </button>
-    </div>
-  );
-
-  if (!product) return (
-    <div style={{ textAlign: 'center', padding: '8rem 2rem' }}>
-      <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.8rem', marginBottom: '1rem' }}>Product not found</h2>
-      <Link href="/shop" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', letterSpacing: '0.12em', textTransform: 'uppercase', borderBottom: '1px solid #2C2C2C' }}>Back to Shop</Link>
-    </div>
-  );
-
-  const displayedImages = product
-    ? product.has_colours && selectedColour
-      ? product.images.filter(img => img.colour_id === selectedColour).length > 0
-        ? product.images.filter(img => img.colour_id === selectedColour)
-        : product.images.filter(img => !img.colour_id)
-      : product.images.filter(img => !img.colour_id || !product.has_colours)
-    : [];
-
-  const details = [
-    product.fabric && product.fabric,
+  // The two tabs now hold different things: what the piece is, and what it is
+  // made of and how to look after it. (Both used to render the same list.)
+  const detailItems = [
     product.made_to_order ? 'Handmade to order' : 'Ready to ship',
-    `Available in sizes ${(product.sizes || []).join(', ')}`,
-    product.care_instructions && product.care_instructions,
+    `Available in sizes ${sizes.join(', ')}`,
+    'Other sizes can be made to order',
     'Made in Nigeria',
+  ];
+  const careItems = [
+    product.fabric ? `Fabric: ${product.fabric}` : null,
+    ...product.care_instructions.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
   ].filter(Boolean) as string[];
+  const tabItems = activeTab === 'details' ? detailItems : careItems;
+
+  const selectedColourName = product.colours.find(c => c.id === selectedColour)?.name || '';
 
   return (
-    <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '3rem 2rem 6rem' }}>
+    <div className="container" style={{ paddingTop: 'clamp(1.25rem, 4vw, 3rem)', paddingBottom: 'var(--section-y)' }}>
 
       {/* Breadcrumb */}
-      <div style={{ marginBottom: '2.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-        {[{ label: 'Home', href: '/' }, { label: 'Shop', href: '/shop' }, { label: product.name, href: '#' }].map((crumb, i, arr) => (
-          <span key={crumb.href} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            {i < arr.length - 1 ? (
-              <>
-                <Link href={crumb.href} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{crumb.label}</Link>
-                <span style={{ color: '#C9A882', fontSize: '0.7rem' }}>›</span>
-              </>
+      <nav aria-label="Breadcrumb" style={{ marginBottom: 'clamp(1rem, 3vw, 2.5rem)' }}>
+        <ol style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', listStyle: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.75rem' }}>
+          <li><Link href="/" className="tap" style={{ color: '#9A8F87' }}>Home</Link></li>
+          <li aria-hidden="true" style={{ color: '#C9A882', fontSize: '0.7rem', margin: '0 0.5rem' }}>›</li>
+          <li><Link href="/shop" className="tap" style={{ color: '#9A8F87' }}>Shop</Link></li>
+          <li aria-hidden="true" style={{ color: '#C9A882', fontSize: '0.7rem', margin: '0 0.5rem' }}>›</li>
+          <li aria-current="page" className="wrap-anywhere" style={{ color: '#2C2C2C' }}>{product.name}</li>
+        </ol>
+      </nav>
+
+      <div className="product-layout">
+
+        {/* Left — gallery */}
+        <div style={{ minWidth: 0 }}>
+          <div className="gallery-frame">
+            {displayedImages.length > 0 ? (
+              <div
+                ref={trackRef}
+                className="gallery-track"
+                onScroll={onGalleryScroll}
+                role="group"
+                aria-roledescription="carousel"
+                aria-label={`${product.name} photos`}
+                tabIndex={displayedImages.length > 1 ? 0 : undefined}
+              >
+                {displayedImages.map((img, i) => (
+                  <div key={`${img.url}-${i}`} className="gallery-slide" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${displayedImages.length}`}>
+                    <Image
+                      src={img.url}
+                      alt={img.alt_text || `${product.name}${displayedImages.length > 1 ? `, photo ${i + 1}` : ''}`}
+                      fill
+                      // Half the viewport beside the details column on desktop,
+                      // the full width on a phone, capped by the 1280 container.
+                      sizes="(max-width: 699px) 100vw, (max-width: 1280px) 50vw, 600px"
+                      // contain: on its own page the piece is never cropped.
+                      style={{ objectFit: 'contain' }}
+                      // Only the first photo is the LCP candidate; the rest
+                      // load lazily as they are swiped to.
+                      loading={i === 0 ? 'eager' : 'lazy'}
+                      preload={i === 0}
+                      fetchPriority={i === 0 ? 'high' : undefined}
+                    />
+                  </div>
+                ))}
+              </div>
             ) : (
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#2C2C2C' }}>{crumb.label}</span>
+              <span className="pcard-empty">Photo coming soon</span>
             )}
-          </span>
-        ))}
-      </div>
-
-      {/* Main layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5rem', alignItems: 'start' }} className="product-grid">
-
-        {/* Left — images */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0, overflow: 'hidden' }}>
-          {/* Main image */}
-          <div style={{
-            width: '100%', aspectRatio: '3/4',
-            backgroundColor: '#FAF7F4', position: 'relative',
-            overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            {displayedImages[activeImage] ? (
-              <Image
-                src={displayedImages[activeImage].url}
-                alt={displayedImages[activeImage].alt_text || product.name}
-                fill
-                priority
-                sizes="(max-width: 900px) 100vw, 50vw"
-                style={{ objectFit: 'contain' }}
-              />
-            ) : (
-              <span style={{
-                fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#9A8F87',
-              }}>
-                Photo coming soon
-              </span>
+            {displayedImages.length > 1 && (
+              <span className="gallery-count" aria-hidden="true">{activeImage + 1} / {displayedImages.length}</span>
             )}
           </div>
 
-          {/* Thumbnails */}
           {displayedImages.length > 1 && (
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <div className="gallery-thumbs">
               {displayedImages.map((img, i) => (
-                <button key={i} onClick={() => setActiveImage(i)} style={{
-                  width: '72px', height: '88px', border: `2px solid ${activeImage === i ? '#2C2C2C' : 'transparent'}`,
-                  padding: 0, cursor: 'pointer', overflow: 'hidden', background: 'none',
-                }}>
-                  <Image src={img.url} alt={img.alt_text || ''} width={72} height={88} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', backgroundColor: '#FAF7F4' }} />
+                <button
+                  key={`${img.url}-${i}`}
+                  type="button"
+                  onClick={() => goToImage(i)}
+                  aria-label={`Show photo ${i + 1} of ${displayedImages.length}`}
+                  aria-current={activeImage === i ? 'true' : undefined}
+                  className="gallery-thumb"
+                  style={{ borderColor: activeImage === i ? '#2C2C2C' : 'transparent' }}
+                >
+                  <Image src={img.url} alt="" fill sizes="72px" style={{ objectFit: 'cover' }} />
                 </button>
-              ))}
-            </div>
-          )}
-
-          {/* Placeholder thumbnails when no images */}
-          {displayedImages.length === 0 && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-              {[1, 2].map((n) => (
-                <div key={n} style={{ aspectRatio: '1/1', background: 'linear-gradient(150deg, #EDE4DA, #C9A882)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.6rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87' }}>Detail {n}</span>
-                </div>
               ))}
             </div>
           )}
         </div>
 
         {/* Right — product info */}
-        <div style={{ position: 'sticky', top: '130px' }}>
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.2em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.75rem' }}>
-            {product.category}
-          </p>
-          <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: 'clamp(1.6rem, 3vw, 2.2rem)', fontWeight: 500, color: '#2C2C2C', marginBottom: '1rem', lineHeight: 1.2 }}>
+        <div className="product-info">
+          {product.category && (
+            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.2em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.75rem' }}>
+              {product.category}
+            </p>
+          )}
+          <h1 className="wrap-anywhere" style={{ fontFamily: "'Playfair Display', serif", fontSize: 'clamp(1.6rem, 3vw, 2.2rem)', fontWeight: 500, color: '#2C2C2C', marginBottom: '1rem', lineHeight: 1.2 }}>
             {product.name}
           </h1>
-          <div style={{ marginBottom: '2rem' }}>
-            {product.discount > 0 ? (
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '1.1rem', fontWeight: 400, color: '#C0392B' }}>
-                  {format(product.price * (1 - product.discount / 100))}
-                </p>
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', fontWeight: 300, color: '#9A8F87', textDecoration: 'line-through' }}>
-                  {format(product.price)}
-                </p>
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#C0392B', fontWeight: 400 }}>
-                  -{product.discount}%
-                </span>
-              </div>
+          <div style={{ marginBottom: '1.5rem', fontVariantNumeric: 'tabular-nums' }}>
+            {onSale ? (
+              <p style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap', fontFamily: "'Jost', sans-serif" }}>
+                <span className="sr-only">Sale price</span>
+                <span style={{ fontSize: '1.1rem', fontWeight: 400, color: '#C0392B' }}>{format(price)}</span>
+                <span className="sr-only">, was</span>
+                <span style={{ fontSize: '0.95rem', fontWeight: 300, color: '#9A8F87', textDecoration: 'line-through' }}>{format(product.price)}</span>
+                <span style={{ fontSize: '0.78rem', color: '#C0392B', fontWeight: 400 }}>-{product.discount}%</span>
+              </p>
             ) : (
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '1.1rem', fontWeight: 300, color: '#2C2C2C' }}>
                 {format(product.price)}
               </p>
             )}
           </div>
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.9rem', fontWeight: 300, color: '#5C5450', lineHeight: 1.8, marginBottom: '2.5rem' }}>
-            {product.description}
-          </p>
+          {product.description && (
+            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.92rem', fontWeight: 300, color: '#5C5450', lineHeight: 1.8, marginBottom: '2rem', whiteSpace: 'pre-line' }}>
+              {product.description}
+            </p>
+          )}
 
           {/* Colour swatches */}
-          {product.has_colours && product.colours.length > 0 && (
-            <div style={{ marginBottom: '2rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '1rem' }}>
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#2C2C2C' }}>
-                  Colour
-                </span>
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', fontWeight: 300, color: '#5C5450' }}>
-                  {product.colours.find(c => c.id === selectedColour)?.name || ''}
+          {hasColours && (
+            <div style={{ marginBottom: '1.75rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem' }}>
+                <span id={`${uid}-colour`} style={fieldLabel}>Colour</span>
+                <span aria-live="polite" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', fontWeight: 300, color: '#5C5450' }}>
+                  {selectedColourName}
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-                {product.colours.map(colour => (
-                  <button
-                    key={colour.id}
-                    onClick={() => setSelectedColour(colour.id)}
-                    title={colour.name}
-                    style={{
-                      width: '32px', height: '32px', borderRadius: '50%',
-                      backgroundColor: colour.hex_code,
-                      border: selectedColour === colour.id ? '2px solid #2C2C2C' : '2px solid transparent',
-                      outline: selectedColour === colour.id ? '2px solid #2C2C2C' : '2px solid #E8DDD3',
-                      outlineOffset: '2px',
-                      cursor: 'pointer', padding: 0, flexShrink: 0,
-                      transition: 'outline 0.15s',
-                    }}
-                  />
-                ))}
+              <div role="radiogroup" aria-labelledby={`${uid}-colour`} style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap', marginLeft: '-6px' }}>
+                {product.colours.map(colour => {
+                  const active = selectedColour === colour.id;
+                  return (
+                    <button
+                      key={colour.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={colour.name}
+                      title={colour.name}
+                      onClick={() => chooseColour(colour.id)}
+                      // 44px target; the swatch itself stays a 30px disc.
+                      style={{ width: '44px', height: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
+                    >
+                      <span style={{
+                        width: '30px', height: '30px', borderRadius: '50%',
+                        backgroundColor: colour.hex_code,
+                        outline: active ? '2px solid #2C2C2C' : '1px solid #E8DDD3',
+                        outlineOffset: '3px',
+                      }} />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
           {/* Size selector */}
-          <div style={{ marginBottom: '2rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '1rem' }}>
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#2C2C2C' }}>
-                Size
-              </span>
-              <button onClick={() => setSizeGuideOpen(true)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', background: 'none', borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderBottom: '1px solid #9A8F87', cursor: 'pointer', padding: 0 }}>
+          <div style={{ marginBottom: '1.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+              <span id={`${uid}-size`} style={fieldLabel}>Size</span>
+              <button type="button" className="tap" onClick={() => setSizeGuideOpen(true)} aria-haspopup="dialog" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87', textDecoration: 'underline', textUnderlineOffset: '3px' }}>
                 Size Guide
               </button>
             </div>
-            <div style={{ position: 'relative' }}>
-              {/* Trigger */}
+            <div ref={sizeBoxRef} style={{ position: 'relative' }}>
               <button
-                onClick={() => setSizeDropdownOpen(o => !o)}
+                type="button"
+                onClick={() => setSizeListOpen(o => !o)}
+                aria-haspopup="listbox"
+                aria-expanded={sizeListOpen}
+                aria-controls={`${uid}-sizes`}
+                aria-labelledby={`${uid}-size ${uid}-size-value`}
                 style={{
-                  width: '100%', padding: '1rem 1.2rem',
-                  border: '1px solid #2C2C2C',
-                  backgroundColor: '#FFFFFF',
+                  width: '100%', padding: '0 1.2rem', minHeight: '52px',
+                  border: '1px solid #2C2C2C', backgroundColor: '#FFFFFF',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  cursor: 'pointer', fontFamily: "'Jost', sans-serif",
-                  fontSize: '0.88rem', fontWeight: 300,
+                  fontFamily: "'Jost', sans-serif", fontSize: '0.9rem', fontWeight: 300,
                   color: selectedSize ? '#2C2C2C' : '#9A8F87',
                 }}
               >
-                <span>{selectedSize || 'Select a size'}</span>
-                <svg width="12" height="8" viewBox="0 0 12 8" fill="none" stroke="#9A8F87" strokeWidth="1.5" strokeLinecap="round">
-                  <path d={sizeDropdownOpen ? 'M1 7l5-5 5 5' : 'M1 1l5 5 5-5'} />
+                <span id={`${uid}-size-value`}>{selectedSize || 'Select a size'}</span>
+                <svg width="12" height="8" viewBox="0 0 12 8" fill="none" stroke="#9A8F87" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                  <path d={sizeListOpen ? 'M1 7l5-5 5 5' : 'M1 1l5 5 5-5'} />
                 </svg>
               </button>
 
-              {/* Dropdown list */}
-              {sizeDropdownOpen && (
-                <div style={{
-                  position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
-                  borderLeft: '1px solid #2C2C2C', borderRight: '1px solid #2C2C2C', borderBottom: '1px solid #2C2C2C', borderTop: 'none',
-                  backgroundColor: '#FFFFFF', boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-                }}>
-                  {(product.sizes || sizes).map((size) => {
-                    const stock = product.made_to_order ? null : (allStock[size] ?? null);
-                    const soldOut = stock !== null && stock === 0;
-                    const lastOne = stock !== null && stock > 0 && stock <= 3;
-                    const salePriceUsd = product.discount > 0
-                      ? product.price * (1 - product.discount / 100)
-                      : product.price;
+              {sizeListOpen && (
+                <div
+                  id={`${uid}-sizes`}
+                  role="listbox"
+                  aria-labelledby={`${uid}-size`}
+                  className="popover"
+                  style={{
+                    position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
+                    border: '1px solid #2C2C2C', borderTop: 'none',
+                    backgroundColor: '#FFFFFF', boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
+                    ['--origin' as string]: 'top center',
+                  }}
+                >
+                  {sizes.map(size => {
+                    const count = stockFor(size);
+                    const none = count === 0;
+                    const few = count !== null && count > 0 && count <= 3;
+                    const selected = selectedSize === size;
                     return (
                       <button
                         key={size}
-                        onClick={() => { if (!soldOut) { setSelectedSize(size); setSizeDropdownOpen(false); } }}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        aria-disabled={none}
+                        onClick={() => {
+                          if (none) return;
+                          setSelectedSize(size);
+                          setStockError('');
+                          setSizeListOpen(false);
+                        }}
                         style={{
-                          width: '100%', padding: '0.85rem 1.2rem',
-                          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          backgroundColor: selectedSize === size ? '#F9F6F3' : '#FFFFFF',
-                          borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderBottom: '1px solid #F0EBE5',
-                          cursor: soldOut ? 'not-allowed' : 'pointer',
-                          fontFamily: "'Jost', sans-serif", fontSize: '0.88rem',
-                          textAlign: 'left', opacity: soldOut ? 0.45 : 1,
+                          width: '100%', padding: '0 1.2rem', minHeight: '48px',
+                          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem',
+                          backgroundColor: selected ? '#F9F6F3' : '#FFFFFF',
+                          borderBottom: '1px solid #F0EBE5',
+                          cursor: none ? 'not-allowed' : 'pointer',
+                          fontFamily: "'Jost', sans-serif", fontSize: '0.9rem',
+                          textAlign: 'left', opacity: none ? 0.45 : 1,
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                          <span style={{ color: '#2C2C2C', fontWeight: selectedSize === size ? 500 : 300 }}>{size}</span>
-                          {soldOut && <span style={{ fontSize: '0.7rem', color: '#9A8F87', letterSpacing: '0.08em' }}>Sold out</span>}
-                          {lastOne && <span style={{ fontSize: '0.7rem', color: '#C0392B', letterSpacing: '0.08em' }}>Last {stock} left</span>}
+                          <span style={{ color: '#2C2C2C', fontWeight: selected ? 500 : 300 }}>{size}</span>
+                          {none && <span style={{ fontSize: '0.72rem', color: '#9A8F87', letterSpacing: '0.08em' }}>Sold out</span>}
+                          {few && <span style={{ fontSize: '0.72rem', color: '#C0392B', letterSpacing: '0.08em' }}>{count === 1 ? 'Last one' : `Only ${count} left`}</span>}
                         </span>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: soldOut ? '#9A8F87' : '#2C2C2C' }}>
-                          {format(salePriceUsd)}
+                        <span style={{ fontSize: '0.85rem', fontWeight: 300, color: none ? '#9A8F87' : '#2C2C2C', fontVariantNumeric: 'tabular-nums' }}>
+                          {format(price)}
                         </span>
                       </button>
                     );
@@ -416,169 +451,256 @@ export default function ProductClient() {
 
           {/* Made-to-order escape hatch. Every piece is offered in 12–18 only,
               so for a large share of visitors the size they need simply isn't
-              in the list — without this the page is a dead end for them.
-              Shown on every product, since the size range is the same either
-              way. */}
-          {(
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              flexWrap: 'wrap', gap: '0.75rem',
-              padding: '0.9rem 1rem', marginBottom: '1.5rem',
-              backgroundColor: '#FAF7F4', border: '1px solid #E8DDD3',
-            }}>
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#5C5450' }}>
-                Don&apos;t see your size? You can get your size made to order.
-              </span>
-              <Link
-                href={`/custom?tab=made-to-order&product=${product.id}`}
-                style={{
-                  fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.16em',
-                  textTransform: 'uppercase', color: '#2C2C2C', backgroundColor: '#C9A882',
-                  padding: '0.65rem 1.2rem', textDecoration: 'none', whiteSpace: 'nowrap',
-                }}
-              >
-                Made to order
-              </Link>
-            </div>
-          )}
+              in the list — without this the page is a dead end for them. */}
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            flexWrap: 'wrap', gap: '0.75rem',
+            padding: '0.9rem 1rem', marginBottom: '1.5rem',
+            backgroundColor: '#FAF7F4', border: '1px solid #E8DDD3',
+          }}>
+            <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#5C5450', flex: '1 1 12rem' }}>
+              Don&apos;t see your size? We can make this piece to order.
+            </span>
+            <Link
+              href={`/custom?tab=made-to-order&product=${product.id}`}
+              style={{
+                fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.16em',
+                textTransform: 'uppercase', color: '#2C2C2C', backgroundColor: '#C9A882',
+                padding: '0 1.2rem', minHeight: '44px', display: 'inline-flex', alignItems: 'center',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Made to order
+            </Link>
+          </div>
 
-          {/* Stock indicator */}
-          {!product.made_to_order && selectedSize && availableStock !== null && (
-            <div style={{ marginBottom: '1rem' }}>
-              {availableStock === 0 ? (
+          {/* Stock for the selected size. Announced politely; it never shows a
+              figure for a colour or size other than the one on screen. */}
+          <div aria-live="polite" style={{ minHeight: '1.6rem', marginBottom: '0.5rem' }}>
+            {!product.made_to_order && selectedSize && availableStock !== null && (
+              availableStock === 0 ? (
                 <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#C0392B', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                  Sold Out in this size
+                  Sold out in this size
                 </p>
               ) : availableStock <= 3 ? (
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#E65100', letterSpacing: '0.1em' }}>
+                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#E65100', letterSpacing: '0.06em' }}>
                   Only {availableStock} left
                 </p>
               ) : (
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2E7D32', letterSpacing: '0.1em' }}>
+                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#2E7D32', letterSpacing: '0.06em' }}>
                   In stock
                 </p>
-              )}
-            </div>
-          )}
+              )
+            )}
+          </div>
 
           {stockError && (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B', marginBottom: '1rem' }}>
+            <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', marginBottom: '0.75rem' }}>
               {stockError}
             </p>
           )}
 
           <button
+            type="button"
             onClick={handleAddToCart}
-            disabled={!product.made_to_order && availableStock === 0}
+            disabled={soldOut || adding}
             style={{
-              width: '100%', padding: '1.1rem',
-              backgroundColor: availableStock === 0 && !product.made_to_order ? '#E8DDD3' : addedMsg ? '#C9A882' : '#2C2C2C',
-              color: availableStock === 0 && !product.made_to_order ? '#9A8F87' : '#FAF7F4',
+              width: '100%', minHeight: '54px',
+              backgroundColor: soldOut ? '#E8DDD3' : addedMsg ? '#C9A882' : '#2C2C2C',
+              color: soldOut ? '#9A8F87' : '#FAF7F4',
               fontFamily: "'Jost', sans-serif", fontSize: '0.8rem',
               letterSpacing: '0.18em', textTransform: 'uppercase',
-              border: 'none', cursor: availableStock === 0 && !product.made_to_order ? 'not-allowed' : 'pointer',
-              marginBottom: '1rem', transition: 'background-color 0.3s',
-            }}>
-            {availableStock === 0 && !product.made_to_order ? 'Sold Out' : addedMsg ? 'Added to Bag ✓' : 'Add to Bag'}
+              cursor: soldOut ? 'not-allowed' : 'pointer',
+              marginBottom: '0.75rem',
+            }}
+          >
+            {soldOut ? 'Sold Out' : addedMsg ? 'Added to Bag ✓' : adding ? 'Adding…' : 'Add to Bag'}
           </button>
+          <span className="sr-only" role="status">{addedMsg ? `${product.name} added to your bag` : ''}</span>
 
-          <button onClick={handleWishlist} style={{
-            width: '100%', padding: '1.1rem', backgroundColor: 'transparent',
-            fontFamily: "'Jost', sans-serif", fontSize: '0.8rem',
-            letterSpacing: '0.18em', textTransform: 'uppercase',
-            border: `1px solid ${isWishlisted(product.id) ? '#C9A882' : '#E8DDD3'}`,
-            color: isWishlisted(product.id) ? '#C9A882' : '#2C2C2C',
-            cursor: 'pointer', marginBottom: '2.5rem', transition: 'all 0.2s',
-          }}>
-            {isWishlisted(product.id) ? 'Saved to Wishlist ♥' : 'Save to Wishlist'}
+          <button
+            type="button"
+            onClick={handleWishlist}
+            aria-pressed={wishlisted}
+            style={{
+              width: '100%', minHeight: '54px', backgroundColor: 'transparent',
+              fontFamily: "'Jost', sans-serif", fontSize: '0.8rem',
+              letterSpacing: '0.18em', textTransform: 'uppercase',
+              border: `1px solid ${wishlisted ? '#C9A882' : '#E8DDD3'}`,
+              color: wishlisted ? '#C9A882' : '#2C2C2C',
+              marginBottom: '2.5rem',
+            }}
+          >
+            {wishlisted ? 'Saved to Wishlist ♥' : 'Save to Wishlist'}
           </button>
 
           {/* Details tabs */}
           <div style={{ borderTop: '1px solid #E8DDD3' }}>
-            <div style={{ display: 'flex' }}>
-              {(['details', 'care'] as const).map((tab) => (
-                <button key={tab} onClick={() => setActiveTab(tab)} style={{
-                  flex: 1, padding: '1rem',
-                  fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.14em', textTransform: 'uppercase',
-                  color: activeTab === tab ? '#2C2C2C' : '#9A8F87', backgroundColor: 'transparent',
-                  borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderBottom: `2px solid ${activeTab === tab ? '#2C2C2C' : 'transparent'}`,
-                  cursor: 'pointer', transition: 'all 0.2s',
-                }}>
-                  {tab === 'details' ? 'Product Details' : 'Care & Fabric'}
-                </button>
-              ))}
+            <div role="tablist" aria-label="Product information" style={{ display: 'flex' }}>
+              {(['details', 'care'] as const).map(tab => {
+                const active = activeTab === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    id={`${uid}-tab-${tab}`}
+                    aria-selected={active}
+                    aria-controls={`${uid}-panel`}
+                    onClick={() => setActiveTab(tab)}
+                    style={{
+                      flex: 1, padding: '0 0.5rem', minHeight: '52px',
+                      fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.14em', textTransform: 'uppercase',
+                      color: active ? '#2C2C2C' : '#9A8F87', backgroundColor: 'transparent',
+                      borderBottom: `2px solid ${active ? '#2C2C2C' : 'transparent'}`,
+                    }}
+                  >
+                    {tab === 'details' ? 'Product Details' : 'Care & Fabric'}
+                  </button>
+                );
+              })}
             </div>
-            <ul style={{ padding: '1.5rem 0', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-              {details.map((d, i) => (
-                <li key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#5C5450', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                  <span style={{ color: '#C9A882', fontSize: '0.5rem' }}>●</span>{d}
-                </li>
-              ))}
-            </ul>
+            <div role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${activeTab}`} style={{ padding: '1.5rem 0' }}>
+              {tabItems.length > 0 ? (
+                <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                  {tabItems.map((d, i) => (
+                    <li key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#5C5450', display: 'flex', alignItems: 'baseline', gap: '0.75rem', lineHeight: 1.6 }}>
+                      <span aria-hidden="true" style={{ color: '#C9A882', fontSize: '0.5rem', flexShrink: 0, position: 'relative', top: '-0.2em' }}>●</span>
+                      <span>{d}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#5C5450', lineHeight: 1.7 }}>
+                  Fabric and care notes for this piece are not listed yet.{' '}
+                  <Link href="/contact" style={{ color: '#2C2C2C', borderBottom: '1px solid #C9A882' }}>Ask us</Link>{' '}
+                  and we&apos;ll gladly advise.
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Size Guide Modal */}
-      {sizeGuideOpen && (
-        <div onClick={() => setSizeGuideOpen(false)} style={{
-          position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)',
-          zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem',
-        }}>
-          <div onClick={e => e.stopPropagation()} style={{
+      {/* Size guide. Always in the DOM so it can fade; inert while closed, so
+          neither Tab nor a screen reader can wander into it. */}
+      <div
+        className="overlay"
+        data-open={sizeGuideOpen}
+        inert={!sizeGuideOpen}
+        onClick={() => setSizeGuideOpen(false)}
+        style={{ backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+      >
+        <div
+          ref={guideRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`${uid}-guide-title`}
+          className="modal-card"
+          onClick={e => e.stopPropagation()}
+          style={{
             backgroundColor: '#FAF7F4', maxWidth: '520px', width: '100%',
-            padding: '2.5rem', position: 'relative', maxHeight: '90vh', overflowY: 'auto',
-          }}>
-            <button onClick={() => setSizeGuideOpen(false)} style={{
-              position: 'absolute', top: '1.2rem', right: '1.2rem',
-              background: 'none', border: 'none', cursor: 'pointer',
-              fontSize: '1.1rem', color: '#9A8F87',
-            }}>✕</button>
+            padding: 'clamp(1.5rem, 5vw, 2.5rem)', position: 'relative',
+            maxHeight: '90dvh', overflowY: 'auto', overscrollBehavior: 'contain',
+          }}
+        >
+          <button ref={guideCloseRef} type="button" className="icon-btn" onClick={() => setSizeGuideOpen(false)} aria-label="Close size guide" style={{ position: 'absolute', top: '0.5rem', right: '0.5rem', color: '#9A8F87', fontSize: '1.1rem' }}>
+            <span aria-hidden="true">✕</span>
+          </button>
 
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.2em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>
-              Bloomingdew
-            </p>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.3rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.5rem' }}>
-              Size Guide
-            </h2>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', fontWeight: 300, color: '#9A8F87', marginBottom: '2rem' }}>
-              All measurements are in inches.
-            </p>
+          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.2em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>
+            Bloomingdew
+          </p>
+          <h2 id={`${uid}-guide-title`} style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.3rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.5rem' }}>
+            Size Guide
+          </h2>
+          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', fontWeight: 300, color: '#9A8F87', marginBottom: '1.5rem' }}>
+            All measurements are in inches.
+          </p>
 
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ borderBottom: '2px solid #E8DDD3' }}>
-                  {['Size', 'Bust', 'Waist', 'Hip'].map(h => (
-                    <th key={h} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', padding: '0.75rem 1rem', textAlign: 'left', fontWeight: 400 }}>
-                      {h}
-                    </th>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontVariantNumeric: 'tabular-nums' }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid #E8DDD3' }}>
+                {['Size', 'Bust', 'Waist', 'Hip'].map(h => (
+                  <th key={h} scope="col" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', padding: '0.75rem', textAlign: 'left', fontWeight: 400 }}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {SIZE_GUIDE.map((row, i) => (
+                <tr key={row.size} style={{ backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#F9F6F3', borderBottom: '1px solid #E8DDD3' }}>
+                  <th scope="row" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500, color: '#2C2C2C', padding: '0.85rem 0.75rem', textAlign: 'left' }}>{row.size}</th>
+                  {[row.bust, row.waist, row.hip].map((v, j) => (
+                    <td key={j} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#5C5450', padding: '0.85rem 0.75rem' }}>{v}&quot;</td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {SIZE_GUIDE.map((row, i) => (
-                  <tr key={row.size} style={{ backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#F9F6F3', borderBottom: '1px solid #E8DDD3' }}>
-                    <td style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500, color: '#2C2C2C', padding: '0.85rem 1rem' }}>{row.size}</td>
-                    <td style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#5C5450', padding: '0.85rem 1rem' }}>{row.bust}"</td>
-                    <td style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#5C5450', padding: '0.85rem 1rem' }}>{row.waist}"</td>
-                    <td style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#5C5450', padding: '0.85rem 1rem' }}>{row.hip}"</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              ))}
+            </tbody>
+          </table>
 
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', fontWeight: 300, color: '#9A8F87', marginTop: '1.5rem', lineHeight: 1.7 }}>
-              Between sizes? We recommend sizing up. Need a size we don't stock? Visit <a href="/custom?tab=made-to-order" style={{ color: '#C9A882', borderBottom: '1px solid #C9A882' }}>Made for You</a>.
-            </p>
-          </div>
+          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', fontWeight: 300, color: '#9A8F87', marginTop: '1.5rem', lineHeight: 1.7 }}>
+            Between sizes? We recommend sizing up. Need a size we don&apos;t stock? Visit{' '}
+            <Link href={`/custom?tab=made-to-order&product=${product.id}`} style={{ color: '#C9A882', borderBottom: '1px solid #C9A882' }}>Made for You</Link>.
+          </p>
         </div>
-      )}
+      </div>
 
       <style>{`
-        @media (max-width: 768px) {
-          .product-grid { grid-template-columns: 1fr !important; gap: 2.5rem !important; }
+        .product-layout {
+          display: grid; grid-template-columns: minmax(0, 1fr);
+          gap: 2rem; align-items: start;
+        }
+        /* Two columns from 700px, so a tablet in portrait gets the photo and
+           the details side by side instead of one screen-filling photo. */
+        @media (min-width: 700px) {
+          .product-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1.5rem, 5vw, 5rem); }
+          /* The details column follows the scroll beside a tall gallery. */
+          .product-info { position: sticky; top: calc(var(--header-h) + 1.5rem); }
+        }
+        /* Fixed 3:4 frame: the layout is settled before any photo arrives. */
+        .gallery-frame {
+          position: relative; aspect-ratio: 3 / 4; overflow: hidden;
+          background-color: var(--bg);
+          display: flex; align-items: center; justify-content: center;
+        }
+        @media (max-width: 699px) {
+          /* Edge to edge on a phone, like a native product screen, and never
+             taller than the screen so the name and price stay within reach. */
+          .gallery-frame { margin-inline: calc(var(--gutter) * -1); max-height: 78svh; }
+        }
+        .gallery-track {
+          position: absolute; inset: 0; display: flex;
+          overflow-x: auto; overflow-y: hidden;
+          scroll-snap-type: x mandatory; scrollbar-width: none;
+          overscroll-behavior-x: contain;
+        }
+        .gallery-track::-webkit-scrollbar { display: none; }
+        .gallery-slide { position: relative; flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+        .gallery-count {
+          position: absolute; right: 0.75rem; bottom: 0.75rem;
+          font-family: var(--sans); font-size: 0.7rem; letter-spacing: 0.08em;
+          color: var(--text); background-color: var(--bg); padding: 0.2rem 0.55rem;
+          font-variant-numeric: tabular-nums; pointer-events: none;
+        }
+        .gallery-thumbs {
+          display: flex; gap: 0.5rem; margin-top: 0.75rem;
+          overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+          padding-bottom: 2px;
+        }
+        .gallery-thumbs::-webkit-scrollbar { display: none; }
+        .gallery-thumb {
+          position: relative; flex: 0 0 auto; width: 66px; aspect-ratio: 3 / 4;
+          border: 2px solid transparent; padding: 0; overflow: hidden;
+          background-color: var(--secondary);
         }
       `}</style>
     </div>
   );
 }
+
+const fieldLabel: React.CSSProperties = {
+  fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em',
+  textTransform: 'uppercase', color: '#2C2C2C',
+};

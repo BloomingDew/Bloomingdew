@@ -1,5 +1,6 @@
 import AboutClient from './AboutClient';
 import { pageMetadata } from '../../lib/seo';
+import { getAboutImageUrl } from '../api/about-image/data';
 
 export const metadata = pageMetadata({
   title: 'About',
@@ -7,6 +8,10 @@ export const metadata = pageMetadata({
   path: '/about',
 });
 
-export default function Page() {
-  return <AboutClient />;
+export const revalidate = 300;
+
+export default async function Page() {
+  // Fail soft: without the portrait the page shows its neutral frame.
+  const aboutImage = await getAboutImageUrl().catch(() => null);
+  return <AboutClient aboutImage={aboutImage} />;
 }

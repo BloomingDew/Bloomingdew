@@ -101,6 +101,9 @@ export default function CustomPage() {
   }, []);
 
   const selectedProduct = products.find(p => String(p.id) === mtoForm.productId) || null;
+  // The colour picker depends on getProducts returning each piece's colours
+  // (it did not, so the picker never appeared and orders arrived colourless).
+  const needsColour = !!selectedProduct?.has_colours && selectedProduct.colours.length > 0;
   // Measurements only matter when no standard size fits.
   const needsMeasurements = mtoForm.size === 'custom';
 
@@ -119,6 +122,11 @@ export default function CustomPage() {
     if (!selectedProduct || !canAddToBag) return;
     setMtoError('');
     const colour = selectedProduct.colours.find(c => c.name === mtoForm.colour) || null;
+    // A piece that comes in colours cannot be cut without knowing which one.
+    if (needsColour && !colour) {
+      setMtoError('Please choose a colour.');
+      return;
+    }
     const result = await addItem({
       id: selectedProduct.id,
       name: selectedProduct.name,
@@ -188,13 +196,13 @@ export default function CustomPage() {
 
       {/* Hero */}
       <section style={{
-        height: '55vh',
+        minHeight: 'min(55svh, 520px)',
         background: 'linear-gradient(135deg, #E8DDD3 0%, #D4C4B5 60%, #C9A882 100%)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         textAlign: 'center',
-        padding: '2rem',
+        padding: 'clamp(3rem, 8vw, 5rem) var(--gutter)',
       }}>
         <div>
           <p style={{
@@ -226,13 +234,13 @@ export default function CustomPage() {
             margin: '0 auto',
             lineHeight: 1.8,
           }}>
-            Can't find exactly what you're looking for? We create custom pieces tailored to your measurements, style, and occasion.
+            Can&apos;t find exactly what you&apos;re looking for? We create custom pieces tailored to your measurements, style, and occasion.
           </p>
         </div>
       </section>
 
       {/* Tab switcher */}
-      <section style={{ padding: '3rem 2rem 0' }}>
+      <section style={{ padding: 'clamp(2rem, 5vw, 3rem) var(--gutter) 0' }}>
         <div style={{ maxWidth: '640px', margin: '0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
           {([
             { key: 'custom' as Tab, label: 'Custom', caption: 'Designed from scratch', icon: (
@@ -250,6 +258,8 @@ export default function CustomPage() {
             return (
               <button
                 key={key}
+                type="button"
+                aria-pressed={active}
                 onClick={() => setTab(key)}
                 style={{
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem',
@@ -271,7 +281,7 @@ export default function CustomPage() {
 
       {/* How it works */}
       {tab === 'custom' && (
-      <section style={{ padding: '7rem 2rem' }}>
+      <section style={{ padding: 'var(--section-y) var(--gutter)' }}>
         <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
           <h2 style={{
             fontFamily: "'Playfair Display', serif",
@@ -279,7 +289,7 @@ export default function CustomPage() {
             fontWeight: 500,
             color: '#2C2C2C',
             textAlign: 'center',
-            marginBottom: '5rem',
+            marginBottom: 'clamp(2.5rem, 6vw, 5rem)',
           }}>
             How it works
           </h2>
@@ -329,7 +339,7 @@ export default function CustomPage() {
       {/* Enquiry form */}
       {tab === 'custom' && (
       <section style={{
-        padding: '7rem 2rem',
+        padding: 'var(--section-y) var(--gutter)',
         backgroundColor: '#2C2C2C',
       }}>
         <div style={{ maxWidth: '640px', margin: '0 auto' }}>
@@ -356,32 +366,32 @@ export default function CustomPage() {
           </h2>
 
           {sent ? (
-            <div style={{ padding: '2rem', backgroundColor: 'rgba(250,247,244,0.1)', border: '1px solid #9A8F8740', textAlign: 'center' }}>
+            <div role="status" style={{ padding: '2rem', backgroundColor: 'rgba(250,247,244,0.1)', border: '1px solid #9A8F8740', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#FAF7F4', marginBottom: '0.5rem' }}>Enquiry received.</p>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>{"We'll be in touch within 48 hours."}</p>
             </div>
           ) : (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
             <input {...honeypotProps} value={honeypot} onChange={e => setHoneypot(e.target.value)} />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem' }} className="form-row">
+            <div className="form-row">
               <div>
-                <label style={labelStyle}>First Name</label>
-                <input required style={inputStyle} type="text" placeholder="Jane" value={form.firstName} onChange={e => setForm({...form, firstName: e.target.value})} />
+                <label htmlFor="custom-first-name" style={labelStyle}>First Name</label>
+                <input id="custom-first-name" required style={inputStyle} type="text" placeholder="Jane" value={form.firstName} onChange={e => setForm({...form, firstName: e.target.value})} />
               </div>
               <div>
-                <label style={labelStyle}>Last Name</label>
-                <input style={inputStyle} type="text" placeholder="Doe" value={form.lastName} onChange={e => setForm({...form, lastName: e.target.value})} />
+                <label htmlFor="custom-last-name" style={labelStyle}>Last Name</label>
+                <input id="custom-last-name" style={inputStyle} type="text" placeholder="Doe" value={form.lastName} onChange={e => setForm({...form, lastName: e.target.value})} />
               </div>
             </div>
 
             <div>
-              <label style={labelStyle}>Email</label>
-              <input required style={inputStyle} type="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({...form, email: e.target.value})} />
+              <label htmlFor="custom-email" style={labelStyle}>Email</label>
+              <input id="custom-email" required style={inputStyle} type="email" autoComplete="email" inputMode="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({...form, email: e.target.value})} />
             </div>
 
             <div>
-              <label style={labelStyle}>Occasion</label>
-              <select style={inputStyle} value={form.occasion} onChange={e => setForm({...form, occasion: e.target.value})}>
+              <label htmlFor="custom-occasion" style={labelStyle}>Occasion</label>
+              <select id="custom-occasion" style={inputStyle} value={form.occasion} onChange={e => setForm({...form, occasion: e.target.value})}>
                 <option value="">Select an occasion</option>
                 <option>Wedding / Bridal</option>
                 <option>Event / Gala</option>
@@ -392,8 +402,8 @@ export default function CustomPage() {
             </div>
 
             <div>
-              <label style={labelStyle}>Tell us about your vision</label>
-              <textarea
+              <label htmlFor="custom-tell-us-about-your-vision" style={labelStyle}>Tell us about your vision</label>
+              <textarea id="custom-tell-us-about-your-vision"
                 required style={{ ...inputStyle, minHeight: '140px', resize: 'vertical' }}
                 placeholder="Describe the piece you have in mind — silhouette, colours, fabrics, anything that inspires you..."
                 value={form.vision} onChange={e => setForm({...form, vision: e.target.value})}
@@ -405,26 +415,26 @@ export default function CustomPage() {
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.18em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem', borderBottom: '1px solid #9A8F8730', paddingBottom: '0.75rem' }}>
                 Your Measurements (cm)
               </p>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem' }} className="form-row">
-                <div><label style={labelStyle}>Bust</label><input style={inputStyle} type="text" placeholder="e.g. 88" value={form.bust} onChange={e => setForm({...form, bust: e.target.value})} /></div>
-                <div><label style={labelStyle}>Waist</label><input style={inputStyle} type="text" placeholder="e.g. 70" value={form.waist} onChange={e => setForm({...form, waist: e.target.value})} /></div>
-                <div><label style={labelStyle}>Hips</label><input style={inputStyle} type="text" placeholder="e.g. 96" value={form.hips} onChange={e => setForm({...form, hips: e.target.value})} /></div>
-                <div><label style={labelStyle}>Height</label><input style={inputStyle} type="text" placeholder="e.g. 165" value={form.height} onChange={e => setForm({...form, height: e.target.value})} /></div>
-                <div><label style={labelStyle}>Shoulder Width</label><input style={inputStyle} type="text" placeholder="e.g. 38" value={form.shoulder} onChange={e => setForm({...form, shoulder: e.target.value})} /></div>
-                <div><label style={labelStyle}>Inseam (if applicable)</label><input style={inputStyle} type="text" placeholder="e.g. 74" value={form.inseam} onChange={e => setForm({...form, inseam: e.target.value})} /></div>
+              <div className="form-row">
+                <div><label htmlFor="custom-bust" style={labelStyle}>Bust</label><input id="custom-bust" style={inputStyle} type="text" inputMode="decimal" placeholder="e.g. 88" value={form.bust} onChange={e => setForm({...form, bust: e.target.value})} /></div>
+                <div><label htmlFor="custom-waist" style={labelStyle}>Waist</label><input id="custom-waist" style={inputStyle} type="text" inputMode="decimal" placeholder="e.g. 70" value={form.waist} onChange={e => setForm({...form, waist: e.target.value})} /></div>
+                <div><label htmlFor="custom-hips" style={labelStyle}>Hips</label><input id="custom-hips" style={inputStyle} type="text" inputMode="decimal" placeholder="e.g. 96" value={form.hips} onChange={e => setForm({...form, hips: e.target.value})} /></div>
+                <div><label htmlFor="custom-height" style={labelStyle}>Height</label><input id="custom-height" style={inputStyle} type="text" inputMode="decimal" placeholder="e.g. 165" value={form.height} onChange={e => setForm({...form, height: e.target.value})} /></div>
+                <div><label htmlFor="custom-shoulder-width" style={labelStyle}>Shoulder Width</label><input id="custom-shoulder-width" style={inputStyle} type="text" inputMode="decimal" placeholder="e.g. 38" value={form.shoulder} onChange={e => setForm({...form, shoulder: e.target.value})} /></div>
+                <div><label htmlFor="custom-inseam-if-applicable" style={labelStyle}>Inseam (if applicable)</label><input id="custom-inseam-if-applicable" style={inputStyle} type="text" inputMode="decimal" placeholder="e.g. 74" value={form.inseam} onChange={e => setForm({...form, inseam: e.target.value})} /></div>
               </div>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.75rem', lineHeight: 1.7 }}>
-                Not sure how to measure? See our <a href="/order-guide" style={{ color: '#C9A882', borderBottom: '1px solid #C9A882' }}>Order Guide</a>.
+                Not sure how to measure? See our <Link href="/order-guide" style={{ color: '#C9A882', borderBottom: '1px solid #C9A882' }}>Order Guide</Link>.
               </p>
             </div>
 
             <div>
-              <label style={labelStyle}>Budget (optional)</label>
-              <input style={inputStyle} type="text" placeholder="e.g. ₦80,000–₦150,000" value={form.budget} onChange={e => setForm({...form, budget: e.target.value})} />
+              <label htmlFor="custom-budget-optional" style={labelStyle}>Budget (optional)</label>
+              <input id="custom-budget-optional" style={inputStyle} type="text" placeholder="A rough range, in your currency" value={form.budget} onChange={e => setForm({...form, budget: e.target.value})} />
             </div>
 
             {error && (
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B', marginTop: '0.5rem' }}>
+              <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B', marginTop: '0.5rem' }}>
                 {error}
               </p>
             )}
@@ -452,7 +462,7 @@ export default function CustomPage() {
 
       {/* Made to order */}
       {tab === 'made-to-order' && (
-      <section style={{ padding: '5rem 2rem 7rem', backgroundColor: '#2C2C2C' }}>
+      <section style={{ padding: 'clamp(3rem, 7vw, 5rem) var(--gutter) var(--section-y)', backgroundColor: '#2C2C2C', marginTop: 'clamp(2rem, 5vw, 3rem)' }}>
         <div style={{ maxWidth: '640px', margin: '0 auto' }}>
           <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.25em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem', textAlign: 'center' }}>
             Our pieces, your size
@@ -465,7 +475,7 @@ export default function CustomPage() {
           </p>
 
           {mtoSent ? (
-            <div style={{ padding: '2rem', backgroundColor: 'rgba(250,247,244,0.1)', border: '1px solid #9A8F8740', textAlign: 'center' }}>
+            <div role="status" style={{ padding: '2rem', backgroundColor: 'rgba(250,247,244,0.1)', border: '1px solid #9A8F8740', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#FAF7F4', marginBottom: '0.5rem' }}>Request received.</p>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>
                 {"We'll confirm your size, price and timeline within 48 hours."}
@@ -475,8 +485,8 @@ export default function CustomPage() {
           <form onSubmit={handleMtoSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
             <input {...honeypotProps} value={honeypot} onChange={e => setHoneypot(e.target.value)} />
             <div>
-              <label style={labelStyle}>Which piece?</label>
-              <select
+              <label htmlFor="custom-which-piece" style={labelStyle}>Which piece?</label>
+              <select id="custom-which-piece"
                 required
                 style={{ ...inputStyle, ...selectStyle }}
                 value={mtoForm.productId}
@@ -490,8 +500,8 @@ export default function CustomPage() {
             </div>
 
             <div>
-              <label style={labelStyle}>Your size</label>
-              <select
+              <label htmlFor="custom-your-size" style={labelStyle}>Your size</label>
+              <select id="custom-your-size"
                 required
                 style={{ ...inputStyle, ...selectStyle }}
                 value={mtoForm.size}
@@ -508,15 +518,16 @@ export default function CustomPage() {
               </p>
             </div>
 
-            {selectedProduct?.has_colours && selectedProduct.colours.length > 0 && (
+            {needsColour && selectedProduct && (
               <div>
-                <label style={labelStyle}>Colour</label>
-                <select
+                <label htmlFor="custom-colour" style={labelStyle}>Colour</label>
+                <select id="custom-colour"
+                  required
                   style={{ ...inputStyle, ...selectStyle }}
                   value={mtoForm.colour}
-                  onChange={e => setMtoForm({ ...mtoForm, colour: e.target.value })}
+                  onChange={e => { setMtoError(''); setMtoForm({ ...mtoForm, colour: e.target.value }); }}
                 >
-                  <option value="" style={optionStyle}>No preference</option>
+                  <option value="" disabled style={optionStyle}>Select a colour</option>
                   {selectedProduct.colours.map(c => (
                     <option key={c.id} value={c.name} style={optionStyle}>{c.name}</option>
                   ))}
@@ -549,7 +560,7 @@ export default function CustomPage() {
             {canAddToBag ? (
               <>
                 {mtoError && (
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#E88' }}>{mtoError}</p>
+                  <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#E88' }}>{mtoError}</p>
                 )}
                 <button
                   type="button"
@@ -569,30 +580,32 @@ export default function CustomPage() {
               </>
             ) : (
             <>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem' }} className="form-row">
+            <div className="form-row">
               <div>
-                <label style={labelStyle}>First Name</label>
-                <input required style={inputStyle} value={mtoForm.firstName} onChange={e => setMtoForm({ ...mtoForm, firstName: e.target.value })} />
+                <label htmlFor="custom-first-name-2" style={labelStyle}>First Name</label>
+                <input id="custom-first-name-2" required style={inputStyle} value={mtoForm.firstName} onChange={e => setMtoForm({ ...mtoForm, firstName: e.target.value })} />
               </div>
               <div>
-                <label style={labelStyle}>Last Name</label>
-                <input style={inputStyle} value={mtoForm.lastName} onChange={e => setMtoForm({ ...mtoForm, lastName: e.target.value })} />
+                <label htmlFor="custom-last-name-2" style={labelStyle}>Last Name</label>
+                <input id="custom-last-name-2" style={inputStyle} value={mtoForm.lastName} onChange={e => setMtoForm({ ...mtoForm, lastName: e.target.value })} />
               </div>
             </div>
 
             <div>
-              <label style={labelStyle}>Email</label>
-              <input required type="email" style={inputStyle} value={mtoForm.email} onChange={e => setMtoForm({ ...mtoForm, email: e.target.value })} />
+              <label htmlFor="custom-email-2" style={labelStyle}>Email</label>
+              <input id="custom-email-2" required type="email" autoComplete="email" inputMode="email" style={inputStyle} value={mtoForm.email} onChange={e => setMtoForm({ ...mtoForm, email: e.target.value })} />
             </div>
 
             {needsMeasurements && (
               <div>
-                <label style={labelStyle}>Your measurements (inches)</label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.8rem' }}>
+                <p id="mto-measurements" style={labelStyle}>Your measurements (inches)</p>
+                <div role="group" aria-labelledby="mto-measurements" className="mto-measures">
                   {([['bust', 'Bust'], ['waist', 'Waist'], ['hips', 'Hips'], ['height', 'Height'], ['shoulder', 'Shoulder'], ['inseam', 'Inseam']] as const).map(([key, label]) => (
                     <input
                       key={key}
                       style={inputStyle}
+                      inputMode="decimal"
+                      aria-label={`${label} in inches`}
                       placeholder={label}
                       value={mtoForm[key]}
                       onChange={e => setMtoForm({ ...mtoForm, [key]: e.target.value })}
@@ -603,12 +616,12 @@ export default function CustomPage() {
             )}
 
             <div>
-              <label style={labelStyle}>Anything else?</label>
-              <textarea rows={3} style={{ ...inputStyle, resize: 'vertical' }} value={mtoForm.notes} onChange={e => setMtoForm({ ...mtoForm, notes: e.target.value })} placeholder="Length, sleeves, when you need it by..." />
+              <label htmlFor="custom-anything-else" style={labelStyle}>Anything else?</label>
+              <textarea id="custom-anything-else" rows={3} style={{ ...inputStyle, resize: 'vertical' }} value={mtoForm.notes} onChange={e => setMtoForm({ ...mtoForm, notes: e.target.value })} placeholder="Length, sleeves, when you need it by..." />
             </div>
 
             {mtoError && (
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#E88' }}>{mtoError}</p>
+              <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#E88' }}>{mtoError}</p>
             )}
 
             <button type="submit" disabled={mtoLoading} style={{
@@ -628,9 +641,9 @@ export default function CustomPage() {
       )}
 
       <style>{`
-        .form-row { grid-template-columns: 1fr 1fr; }
+        .mto-measures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; }
         @media (max-width: 540px) {
-          .form-row { grid-template-columns: 1fr !important; }
+          .mto-measures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
       `}</style>
     </div>
@@ -649,6 +662,8 @@ const labelStyle: React.CSSProperties = {
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
+  minHeight: '48px',
+  borderRadius: 0,
   padding: '0.85rem 1rem',
   backgroundColor: 'transparent',
   border: '1px solid #9A8F8760',

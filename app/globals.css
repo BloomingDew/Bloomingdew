@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@300;400;500&display=swap');
-
 :root {
   --bg: #FAF7F4;
   --white: #FFFFFF;
@@ -7,6 +5,28 @@
   --accent: #C9A882;
   --secondary: #E8DDD3;
   --muted: #9A8F87;
+
+  /* Fonts are loaded by next/font in app/layout.tsx, which exposes these two
+     variables on <html>. */
+  --serif: var(--font-playfair), 'Playfair Display', Georgia, serif;
+  --sans: var(--font-jost), 'Jost', system-ui, sans-serif;
+
+  /* Motion tokens. One set of curves and durations for the whole storefront. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 140ms;
+  --dur-ui: 200ms;
+  --dur-panel: 300ms;
+
+  /* Layout tokens. */
+  --gutter: clamp(1rem, 4vw, 2rem);
+  --section-y: clamp(3.5rem, 8vw, 7rem);
+  --header-h: 68px;
+}
+
+@media (min-width: 769px) {
+  :root { --header-h: 113px; }
 }
 
 *, *::before, *::after {
@@ -16,20 +36,30 @@
 }
 
 html {
-  scroll-behavior: smooth;
+  /* No grey flash on tap: every control has its own :active state below. */
+  -webkit-tap-highlight-color: transparent;
+  /* No font inflation when a phone rotates to landscape. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* Anchor targets clear the sticky header. */
+  scroll-padding-top: calc(var(--header-h) + 1rem);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
 }
 
 body {
   background-color: var(--bg);
   color: var(--text);
-  font-family: 'Jost', sans-serif;
+  font-family: var(--sans);
   font-weight: 300;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
 
 h1, h2, h3, h4 {
-  font-family: 'Playfair Display', serif;
+  font-family: var(--serif);
   font-weight: 500;
   line-height: 1.2;
 }
@@ -51,6 +81,17 @@ button {
   font-family: inherit;
 }
 
+input, textarea, select {
+  font-family: inherit;
+}
+
+/* The house style writes font-family inline ("'Jost', sans-serif") on almost
+   every element. Route those through the next/font variables, so they always
+   resolve to the self-hosted files and their size-matched fallback (less
+   shift while the font loads), whatever family name next/font generates. */
+[style*="Jost"] { font-family: var(--sans) !important; }
+[style*="Playfair"] { font-family: var(--serif) !important; }
+
 /* ── Interaction feedback ─────────────────────────────────────────────────
    Global press/hover feedback so every button and link across the store
    and admin responds to the click instead of feeling stiff. */
@@ -61,15 +102,23 @@ select,
 label:has(> input[type='file']),
 [role='button'] {
   transition:
-    transform 0.12s ease,
-    opacity 0.15s ease,
-    background-color 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
+    transform var(--dur-press) var(--ease-out),
+    opacity var(--dur-ui) ease,
+    background-color var(--dur-ui) ease,
+    color var(--dur-ui) ease,
+    border-color var(--dur-ui) ease;
+  /* Never wait for a double-tap: fire the click immediately. */
+  touch-action: manipulation;
 }
 
-/* Press-down effect */
+/* Controls are not content: a long press should not select their label. */
+button,
+[role='button'] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Press-down effect. :active is a real press on touch, so it is not gated. */
 button:not(:disabled):active,
 a:active,
 label:has(> input[type='file']):active,
@@ -77,10 +126,22 @@ label:has(> input[type='file']):active,
   transform: scale(0.97);
 }
 
-/* Subtle hover lift for anything clickable that has no hover style of its own */
-button:not(:disabled):hover,
-label:has(> input[type='file']):hover {
-  opacity: 0.88;
+/* Hover only where a pointer can actually hover; on touch it would stick
+   after the tap. */
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover,
+  label:has(> input[type='file']):hover {
+    opacity: 0.88;
+  }
+}
+
+/* Keyboard focus is always visible, including on inputs that reset outline. */
+a:focus-visible,
+button:focus-visible,
+[role='button']:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
 }
 
 /* Disabled buttons should read as inert */
@@ -93,7 +154,17 @@ button:disabled {
 input,
 textarea,
 select {
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color var(--dur-ui) ease, box-shadow var(--dur-ui) ease;
+}
+
+/* iOS zooms the page into any field under 16px and never zooms back out.
+   Inline styles set smaller sizes for desktop, hence !important. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }
 input:focus,
 textarea:focus,
@@ -112,11 +183,9 @@ input[type='radio']:active {
   transform: scale(0.85);
 }
 
+/* Reduced motion: keep the colour and opacity changes that explain state,
+   drop the movement. */
 @media (prefers-reduced-motion: reduce) {
-  button, a, select, label:has(> input[type='file']), [role='button'],
-  input[type='checkbox'], input[type='radio'] {
-    transition: none;
-  }
   button:not(:disabled):active, a:active,
   label:has(> input[type='file']):active, [role='button']:active,
   input[type='checkbox']:active, input[type='radio']:active {
@@ -136,4 +205,411 @@ select:not([multiple]):not([size]):not(.no-select-arrow) {
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   padding-right: 2rem;
+}
+
+/* ══ Storefront ═══════════════════════════════════════════════════════════
+   Shared layout, product-card, overlay and motion classes. Colours are the
+   existing palette; nothing here introduces a new one. */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.container {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+/* Long product names, emails and URLs wrap instead of pushing the layout
+   wider than a 320px screen. */
+.wrap-anywhere { overflow-wrap: anywhere; }
+
+/* 44px touch target around a small glyph. */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: var(--text);
+  position: relative;
+}
+
+/* Text-style buttons and links keep their look but gain a 44px tall target. */
+.tap {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+.skeleton {
+  background-color: var(--secondary);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+/* ── Product grid and card ── */
+.product-grid-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.75rem 0.75rem;
+}
+@media (min-width: 768px) {
+  .product-grid-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem 1.5rem; }
+}
+@media (min-width: 1100px) {
+  .product-grid-list { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3rem 1.75rem; }
+}
+
+.pcard { position: relative; min-width: 0; }
+.pcard-link { display: block; }
+/* The card is a link; pressing it should not shrink a whole photo. */
+.pcard-link:active { transform: none; }
+
+/* Every product photo sits in the same 3:4 frame, so grids line up and
+   nothing shifts while images load. */
+.pcard-media {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background-color: var(--secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pcard-img {
+  object-fit: cover;
+  transition: transform var(--dur-panel) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pcard:hover .pcard-img { transform: scale(1.03); }
+}
+.pcard-empty {
+  font-family: var(--sans);
+  font-size: 0.65rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: center;
+  padding: 0 0.5rem;
+}
+.pcard-body {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding-top: 0.85rem;
+}
+.pcard-name {
+  font-family: var(--sans);
+  font-size: 0.88rem;
+  font-weight: 400;
+  color: var(--text);
+  line-height: 1.4;
+  margin-bottom: 0.2rem;
+  overflow-wrap: anywhere;
+}
+.pcard-meta {
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pcard-price {
+  font-family: var(--sans);
+  font-size: 0.88rem;
+  font-weight: 300;
+  color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 480px) {
+  /* Two narrow columns: stack name over price so neither is squeezed. */
+  .pcard-body { flex-direction: column; gap: 0.15rem; }
+  .pcard-price { text-align: left; }
+}
+
+/* Wishlist heart: always visible (touch has no hover), 44px target around a
+   36px chip. */
+.heart-btn {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.heart-btn > span {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg);
+}
+
+/* ── Horizontal product rail (home page) ──
+   Native scroll with snap: the browser's own momentum, swipeable on touch,
+   scrollable by keyboard, and nothing moves unless the visitor moves it. */
+.rail {
+  display: flex;
+  gap: 0.75rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: var(--gutter);
+  padding-inline: var(--gutter);
+  scrollbar-width: none;
+}
+.rail::-webkit-scrollbar { display: none; }
+.rail > * {
+  flex: 0 0 72%;
+  scroll-snap-align: start;
+  min-width: 0;
+}
+@media (min-width: 560px) { .rail > * { flex-basis: 42%; } }
+@media (min-width: 900px) {
+  .rail { gap: 1.5rem; }
+  .rail > * { flex-basis: calc((100% - 2 * var(--gutter) - 4.5rem) / 4); }
+}
+@media (min-width: 1344px) {
+  /* Align the rail with the 1280px content column on wide screens. */
+  .rail {
+    padding-inline: calc((100% - 1280px) / 2 + 2rem);
+    scroll-padding-inline: calc((100% - 1280px) / 2 + 2rem);
+  }
+  .rail > * { flex-basis: calc((1216px - 4.5rem) / 4); }
+}
+.rail-nav { display: none; gap: 0.5rem; }
+@media (hover: hover) and (pointer: fine) {
+  .rail-nav { display: flex; }
+}
+.rail-nav button {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--secondary);
+  color: var(--text);
+}
+
+/* ── Drawer (bag) ── */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background-color: rgba(44, 44, 44, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-panel) var(--ease-out);
+}
+.drawer-backdrop[data-open='true'] { opacity: 1; pointer-events: auto; }
+
+.drawer-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 201;
+  width: 100%;
+  max-width: 420px;
+  /* dvh tracks the visible area as mobile browser chrome shows and hides, so
+     the checkout button is never under the URL bar. vh is the fallback. */
+  height: 100vh;
+  height: 100dvh;
+  background-color: var(--bg);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  visibility: hidden;
+  /* Exit: slightly quicker than the entrance, and hidden once it has left. */
+  transition:
+    transform 240ms var(--ease-drawer),
+    visibility 0s linear 240ms;
+}
+.drawer-panel[data-open='true'] {
+  transform: translateX(0);
+  visibility: visible;
+  transition:
+    transform var(--dur-panel) var(--ease-drawer),
+    visibility 0s;
+}
+.drawer-scroll {
+  flex: 1;
+  overflow-y: auto;
+  /* Reaching the end of the bag must not scroll the page behind it. */
+  overscroll-behavior: contain;
+}
+.drawer-foot {
+  padding: 1.25rem var(--gutter) calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--secondary);
+}
+
+/* ── Full-screen overlay (search) and modal (size guide) ── */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 160ms var(--ease-out),
+    visibility 0s linear 160ms;
+}
+.overlay[data-open='true'] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--dur-ui) var(--ease-out), visibility 0s;
+}
+.modal-card {
+  transform: scale(0.97);
+  transition: transform var(--dur-ui) var(--ease-out);
+}
+.overlay[data-open='true'] .modal-card { transform: scale(1); }
+
+/* ── Popover anchored to its trigger (account menu, size list) ── */
+.popover {
+  transform-origin: var(--origin, top right);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+@starting-style {
+  .popover { opacity: 0; transform: scale(0.97); }
+}
+
+/* ── Accordion (FAQ) ──
+   Height is the one layout property worth animating here: there is no
+   transform that opens an accordion. Kept short. */
+.acc-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-ui) var(--ease-out),
+    opacity var(--dur-ui) var(--ease-out),
+    visibility 0s linear var(--dur-ui);
+}
+.acc-panel[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--dur-ui) var(--ease-out),
+    opacity var(--dur-ui) var(--ease-out),
+    visibility 0s;
+}
+.acc-panel > div { overflow: hidden; min-height: 0; }
+.acc-icon { transition: transform var(--dur-ui) var(--ease-out); }
+[aria-expanded='true'] > .acc-icon { transform: rotate(45deg); }
+
+/* ── One-time entrances ──
+   Used only for the home hero and the consent notice: things seen once per
+   visit. Short stagger, never blocks interaction. */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+.enter { animation: rise-in 500ms var(--ease-out) both; }
+.enter-1 { animation-delay: 60ms; }
+.enter-2 { animation-delay: 110ms; }
+.enter-3 { animation-delay: 150ms; }
+
+/* ── Marquee ── */
+@keyframes marquee-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.marquee-track { display: inline-block; animation: marquee-scroll 90s linear infinite; }
+
+/* ── Forms ── */
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.2rem;
+}
+@media (max-width: 540px) {
+  .form-row { grid-template-columns: 1fr; }
+}
+
+/* ── Legal / long-form prose ── */
+.prose { max-width: 760px; margin-inline: auto; padding: clamp(3rem, 7vw, 5rem) var(--gutter) var(--section-y); }
+.prose h1 { font-size: clamp(2rem, 4vw, 2.8rem); margin-bottom: 0.75rem; }
+.prose h2 { font-size: 1.25rem; margin: 2.75rem 0 0.9rem; }
+.prose p, .prose li { font-size: 0.95rem; line-height: 1.85; color: #5C5450; }
+.prose p + p { margin-top: 0.9rem; }
+.prose ul { padding-left: 1.2rem; margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.prose a { color: var(--text); border-bottom: 1px solid var(--accent); }
+.prose table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.9rem; }
+.prose th, .prose td { text-align: left; padding: 0.7rem 0.75rem 0.7rem 0; border-bottom: 1px solid var(--secondary); vertical-align: top; color: #5C5450; line-height: 1.6; }
+.prose th { font-weight: 500; color: var(--text); }
+.table-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* Same timing, opacity only. */
+  .enter { animation-name: fade-in; }
+  .marquee-track { animation: none; }
+  .skeleton { animation: none; }
+  .pcard-img, .modal-card, .popover, .acc-icon { transition: none; }
+  .pcard:hover .pcard-img { transform: none; }
+  .modal-card { transform: none; }
+  .drawer-panel, .drawer-panel[data-open='true'] { transition: visibility 0s; }
+  .acc-panel, .acc-panel[data-open='true'] { transition: opacity var(--dur-ui) ease; }
+}
+
+/* ── Skip link ── */
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: 0.5rem;
+  z-index: 400;
+  padding: 0.75rem 1rem;
+  background-color: var(--text);
+  color: var(--bg);
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  transform: translateY(-200%);
+}
+.skip-link:focus-visible { transform: translateY(0); }
+
+/* Navbar currency picker: compact with a mouse, a full 44px target on touch. */
+@media (pointer: coarse) {
+  .currency-select { min-height: 44px !important; }
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+/* The search field draws its own icon; drop the browser's clear button so
+   the two do not collide. */
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }

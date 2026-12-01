@@ -8,7 +8,9 @@ export default function robots(): MetadataRoute.Robots {
       allow: '/',
       // Transactional and private areas. Keeping crawlers out of these avoids
       // wasting crawl budget on pages that can never rank.
-      disallow: PRIVATE_PATHS.map(p => `${p}/`),
+      // Bare prefixes, no trailing slash: "/checkout/" does not match the
+      // real URL "/checkout", so the old rules blocked nothing that exists.
+      disallow: PRIVATE_PATHS,
     },
     sitemap: `${SITE_URL}/sitemap.xml`,
     host: SITE_URL,

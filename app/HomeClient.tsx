@@ -1,25 +1,26 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useWishlist } from '../context/WishlistContext';
-import { useCurrency } from '../context/CurrencyContext';
-import { supabase } from '../lib/supabase';
+import ProductCard, { RAIL_SIZES } from '../components/ProductCard';
 import { useFormToken, honeypotProps } from '../lib/useFormToken';
+import type { ProductCardData } from '../lib/products';
+import type { HomeContent } from './api/new-collection/data';
 
-type FeaturedProduct = { id: number; name: string; price: number; discount: number; product_images: { url: string }[] };
+const INSTAGRAM_URL = 'https://www.instagram.com/bloomingdeww/';
+const DEFAULT_MARQUEE = 'New Collection · Handmade in Nigeria · Made to Order';
 
-export default function Home() {
+// All content arrives as props from the server page (app/page.tsx); nothing
+// here is fetched in the browser except the newsletter form's own token.
+export default function Home({ content, featured }: { content: HomeContent; featured: ProductCardData[] }) {
   const formToken = useFormToken();
   const [honeypot, setHoneypot] = useState('');
-  const [featuredProducts, setFeaturedProducts] = useState<FeaturedProduct[]>([]);
-  const [newCollectionTitle, setNewCollectionTitle] = useState('New Collection');
-  const [newCollectionProducts, setNewCollectionProducts] = useState<FeaturedProduct[]>([]);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
-  const [marqueeText, setMarqueeText] = useState('New Collection · Handmade in Nigeria · Made to Order');
-  const [heroImage, setHeroImage] = useState<string | null>(null);
+  const emailId = useId();
+
+  const { title: collectionTitle, products: collection, heroImageUrl: heroImage } = content;
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,139 +42,92 @@ export default function Home() {
     }
   };
 
-  useEffect(() => {
-    supabase.from('products').select('id, name, price, discount, product_images(url)')
-      .eq('featured', true).eq('available', true)
-      .order('featured_position', { ascending: true, nullsFirst: false })
-      .limit(8)
-      .then(({ data }) => setFeaturedProducts(data || []));
-
-    fetch('/api/new-collection')
-      .then(r => r.json())
-      .then(({ title, products, marqueeText: marquee, heroImageUrl }) => {
-        if (title) setNewCollectionTitle(title);
-        if (products?.length) setNewCollectionProducts(products);
-        if (marquee) setMarqueeText(marquee);
-        if (heroImageUrl) setHeroImage(heroImageUrl);
-      })
-      .catch(() => {});
-  }, []);
-
   // Normalise the admin-entered text into a " · "-separated loop segment.
-  const repeated = (marqueeText.replace(/[\s·]+$/, '') + ' · ').repeat(6);
+  const marqueeText = (content.marqueeText || DEFAULT_MARQUEE).replace(/[\s·]+$/, '');
+  const repeated = (marqueeText + ' · ').repeat(6);
 
   return (
-    <div style={{ overflowX: 'hidden' }}>
+    <div>
 
       {/* ── Hero ── */}
-      <section style={{ position: 'relative', minHeight: '100vh', backgroundColor: '#1A1208', display: 'grid', gridTemplateColumns: '1fr 1fr' }} className="hero-section">
-        {/* Left — text */}
-        <div style={{
-          display: 'flex', flexDirection: 'column', justifyContent: 'center',
-          padding: 'clamp(3rem, 8vw, 7rem) clamp(2rem, 5vw, 5rem)',
-          zIndex: 2, position: 'relative',
-        }}>
-          <p style={{
+      <section className={`hero-section${heroImage ? '' : ' hero-no-image'}`} style={{ position: 'relative', backgroundColor: '#1A1208' }}>
+        {/* Text */}
+        <div className="hero-copy">
+          {/* The season line is the collection title set in the admin, so it
+              can never go stale the way a hard-coded "SS 2025" did. */}
+          <p className="enter" style={{
             fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
             letterSpacing: '0.3em', textTransform: 'uppercase',
             color: '#C9A882', marginBottom: '1.5rem',
           }}>
-            Bloomingdew — SS 2025
+            Bloomingdew — {collectionTitle}
           </p>
-          <h1 style={{
+          <h1 className="enter enter-1" style={{
             fontFamily: "'Playfair Display', serif",
-            fontSize: 'clamp(2.8rem, 5vw, 4.5rem)',
+            fontSize: 'clamp(2.6rem, 5vw, 4.5rem)',
             fontWeight: 500, color: '#FAF7F4',
-            lineHeight: 1.1, marginBottom: '1.8rem',
+            lineHeight: 1.1, marginBottom: '1.5rem',
             letterSpacing: '-0.01em',
           }}>
             Wear the<br />
             <em style={{ color: '#C9A882', fontStyle: 'italic' }}>feeling.</em>
           </h1>
-          <p style={{
+          <p className="enter enter-2" style={{
             fontFamily: "'Jost', sans-serif", fontSize: '1rem',
             fontWeight: 300, color: '#9A8F87',
-            lineHeight: 1.8, marginBottom: '3rem',
+            lineHeight: 1.8, marginBottom: '2.5rem',
             maxWidth: '380px',
           }}>
             Handcrafted pieces that move with you — each garment made with intention, designed to be felt as much as seen.
           </p>
-          <Link href="/shop" style={{
-            display: 'inline-block', backgroundColor: '#C9A882',
-            color: '#1A1208', padding: '1rem 2.5rem',
+          <Link href="/shop" className="enter enter-3" style={{
+            display: 'inline-flex', alignItems: 'center', backgroundColor: '#C9A882',
+            color: '#1A1208', padding: '0 2.25rem', minHeight: '52px',
             fontFamily: "'Jost', sans-serif", fontSize: '0.78rem',
             letterSpacing: '0.18em', textTransform: 'uppercase', fontWeight: 500,
-            alignSelf: 'flex-start', width: 'fit-content',
+            alignSelf: 'flex-start',
           }}>
-            Shop the New Collection
+            Shop the Collection
           </Link>
         </div>
 
-        {/* Right — image placeholder / editorial frame */}
-        <div style={{
+        {/* Editorial frame: the admin-managed hero image (Media → Homepage
+            Hero). Without one it is a quiet gradient, with no placeholder
+            caption, and it is dropped entirely on a phone. */}
+        <div className="hero-media" style={{
           position: 'relative', overflow: 'hidden',
           background: 'linear-gradient(160deg, #3D2B1F 0%, #1A1208 60%, #2C1A0E 100%)',
-          minHeight: '100vh',
         }}>
-          {/* Admin-managed hero image (Media → Homepage Hero) */}
           {heroImage && (
             <Image
               src={heroImage}
-              alt="Bloomingdew editorial"
+              alt=""
               fill
-              priority
-              quality={90}
-              sizes="(max-width: 768px) 100vw, 60vw"
-              style={{ objectFit: 'cover' }}
+              // The one image worth preloading on this page: it is the LCP.
+              preload
+              loading="eager"
+              fetchPriority="high"
+              // Full width when stacked on a phone, half the viewport beside
+              // the copy from 700px up.
+              sizes="(max-width: 699px) 100vw, 50vw"
+              style={{ objectFit: 'cover', objectPosition: 'center top' }}
             />
           )}
-          {/* Decorative gold frame accent */}
-          <div style={{
+          <div aria-hidden="true" style={{
             position: 'absolute', top: '8%', left: '8%', right: '8%', bottom: '8%',
             border: '1px solid #C9A88240', zIndex: 1, pointerEvents: 'none',
           }} />
-          {!heroImage && (
-            <div style={{
-              position: 'absolute', inset: 0, display: 'flex', alignItems: 'center',
-              justifyContent: 'center', zIndex: 2,
-            }}>
-              <p style={{
-                fontFamily: "'Playfair Display', serif", fontSize: '0.9rem',
-                color: '#C9A88260', letterSpacing: '0.2em', textTransform: 'uppercase',
-              }}>
-                Editorial image
-              </p>
-            </div>
-          )}
-          {/* Gradient overlay linking to left panel */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'linear-gradient(to right, #1A1208 0%, transparent 30%)',
-            zIndex: 3,
-          }} />
+          <div aria-hidden="true" className="hero-blend" />
         </div>
-
-        <style>{`
-          @media (max-width: 768px) {
-            .hero-section {
-              grid-template-columns: 1fr !important;
-              min-height: auto !important;
-            }
-            .hero-section > div:last-child {
-              min-height: 50vw;
-            }
-          }
-        `}</style>
       </section>
 
-      {/* ── Marquee Strip ── */}
-      {/* Pure CSS animation — the old rAF/setState version re-rendered the
-          entire page 60x/sec. Two copies scroll -50% for a seamless loop. */}
-      <div style={{
+      {/* ── Marquee strip ──
+          Pure CSS, compositor-driven. Screen readers get the sentence once. */}
+      <div role="note" aria-label={marqueeText} style={{
         backgroundColor: '#C9A882', overflow: 'hidden',
         padding: '0.85rem 0', whiteSpace: 'nowrap',
       }}>
-        <div className="marquee-track" style={{ display: 'inline-block' }}>
+        <div className="marquee-track" aria-hidden="true">
           {[0, 1].map(i => (
             <span key={i} style={{
               display: 'inline-block',
@@ -185,162 +139,69 @@ export default function Home() {
             </span>
           ))}
         </div>
-        <style>{`
-          .marquee-track { animation: marquee-scroll 90s linear infinite; }
-          @keyframes marquee-scroll {
-            from { transform: translateX(0); }
-            to { transform: translateX(-50%); }
-          }
-        `}</style>
       </div>
 
       {/* ── New Collection ── */}
-      {newCollectionProducts.length > 0 && (
-        <section style={{ padding: '6rem 0 0', backgroundColor: '#FAF7F4' }}>
-          <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '0 2rem 2.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-              <div>
-                <p style={{
-                  fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-                  letterSpacing: '0.28em', textTransform: 'uppercase',
-                  color: '#C9A882', marginBottom: '0.6rem',
-                }}>
-                  Just Arrived
-                </p>
-                <h2 style={{
-                  fontFamily: "'Playfair Display', serif",
-                  fontSize: 'clamp(1.8rem, 3.5vw, 2.8rem)',
-                  fontWeight: 500, color: '#2C2C2C', lineHeight: 1.1,
-                }}>
-                  {newCollectionTitle}
-                </h2>
-              </div>
-              <Link href="/shop" style={{
-                fontFamily: "'Jost', sans-serif", fontSize: '0.75rem',
-                letterSpacing: '0.15em', textTransform: 'uppercase',
-                color: '#2C2C2C', borderBottom: '1px solid #2C2C2C', paddingBottom: '2px',
-              }}>
-                View All
-              </Link>
-            </div>
-          </div>
-
-          <NewCollectionCarousel products={newCollectionProducts} />
-        </section>
+      {collection.length > 0 && (
+        <ProductRail eyebrow="Just Arrived" title={collectionTitle} products={collection} />
       )}
 
-      {/* ── Best Sellers ── */}
-      <section style={{ padding: '7rem 0 0', backgroundColor: '#FAF7F4' }}>
-          <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '0 2rem 2.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-              <div>
-                <p style={{
-                  fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-                  letterSpacing: '0.28em', textTransform: 'uppercase',
-                  color: '#C9A882', marginBottom: '0.6rem',
-                }}>
-                  Customer Favourites
-                </p>
-                <h2 style={{
-                  fontFamily: "'Playfair Display', serif",
-                  fontSize: 'clamp(1.8rem, 3.5vw, 2.8rem)',
-                  fontWeight: 500, color: '#2C2C2C', lineHeight: 1.1,
-                }}>
-                  Best Sellers
-                </h2>
-              </div>
-              <Link href="/shop" style={{
-                fontFamily: "'Jost', sans-serif", fontSize: '0.75rem',
-                letterSpacing: '0.15em', textTransform: 'uppercase',
-                color: '#2C2C2C', borderBottom: '1px solid #2C2C2C', paddingBottom: '2px',
-              }}>
-                View All
-              </Link>
-            </div>
-          </div>
+      {/* ── Best Sellers ── (omitted, heading and all, when none are set) */}
+      {featured.length > 0 && (
+        <ProductRail eyebrow="Customer Favourites" title="Best Sellers" products={featured} />
+      )}
 
-          <NewCollectionCarousel products={featuredProducts} />
-        </section>
-
-      {/* ── Editorial Banner ── */}
+      {/* ── Made for You ──
+          Was a two-column banner whose image half was a live "Lookbook image"
+          placeholder. There is no lookbook image to show, so the banner is
+          now the copy alone, centred. */}
       <section style={{
-        position: 'relative', overflow: 'hidden',
-        backgroundColor: '#1A1208', padding: '0',
-        display: 'grid', gridTemplateColumns: '1fr 1fr',
-        minHeight: '520px',
-      }} className="editorial-banner">
-        {/* Left — image */}
-        <div style={{
-          background: 'linear-gradient(135deg, #3D2B1F, #1A1208)',
-          minHeight: '520px', position: 'relative',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>
-          <p style={{
-            fontFamily: "'Playfair Display', serif", fontSize: '0.9rem',
-            color: '#C9A88240', letterSpacing: '0.2em', textTransform: 'uppercase',
-          }}>Lookbook image</p>
-        </div>
-        {/* Right — text */}
-        <div style={{
-          display: 'flex', flexDirection: 'column', justifyContent: 'center',
-          padding: 'clamp(3rem, 6vw, 6rem) clamp(2rem, 5vw, 5rem)',
-        }}>
-          <p style={{
-            fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-            letterSpacing: '0.28em', textTransform: 'uppercase',
-            color: '#C9A882', marginBottom: '1.2rem',
-          }}>
-            Made for You
-          </p>
+        backgroundColor: '#1A1208', marginTop: 'var(--section-y)',
+        padding: 'var(--section-y) var(--gutter)', textAlign: 'center',
+      }}>
+        <div style={{ maxWidth: '560px', margin: '0 auto' }}>
+          <p style={eyebrowStyle}>Made for You</p>
           <h2 style={{
             fontFamily: "'Playfair Display', serif",
             fontSize: 'clamp(2rem, 3.5vw, 3.2rem)',
             fontWeight: 500, color: '#FAF7F4',
             lineHeight: 1.15, marginBottom: '1.5rem',
           }}>
-            Made for you,<br />
+            Made for you,{' '}
             <em style={{ color: '#C9A882' }}>exactly.</em>
           </h2>
           <p style={{
             fontFamily: "'Jost', sans-serif", fontSize: '0.95rem',
             fontWeight: 300, color: '#9A8F87',
-            lineHeight: 1.8, marginBottom: '2.5rem', maxWidth: '380px',
+            lineHeight: 1.8, marginBottom: '2.5rem',
           }}>
-            Need a size we don't stock, or a piece imagined entirely from scratch? Either way, we'll make it yours.
+            Need a size we don&apos;t stock, or a piece imagined entirely from scratch? Either way, we&apos;ll make it yours.
           </p>
           <Link href="/custom" style={{
-            display: 'inline-block', border: '1px solid #C9A882',
-            color: '#C9A882', padding: '0.95rem 2.5rem',
+            display: 'inline-flex', alignItems: 'center', border: '1px solid #C9A882',
+            color: '#C9A882', padding: '0 2.25rem', minHeight: '52px',
             fontFamily: "'Jost', sans-serif", fontSize: '0.78rem',
             letterSpacing: '0.18em', textTransform: 'uppercase',
-            alignSelf: 'flex-start',
           }}>
             Explore Made for You
           </Link>
         </div>
-        <style>{`
-          @media (max-width: 768px) { .editorial-banner { grid-template-columns: 1fr !important; } }
-        `}</style>
       </section>
 
       {/* ── Brand Story ── */}
       <section style={{
-        backgroundColor: '#E8DDD3', padding: '8rem 2rem',
+        backgroundColor: '#E8DDD3', padding: 'var(--section-y) var(--gutter)',
         position: 'relative', overflow: 'hidden',
       }}>
         {/* large decorative letter */}
-        <div style={{
+        <div aria-hidden="true" style={{
           position: 'absolute', top: '-0.2em', left: '-0.05em',
           fontFamily: "'Playfair Display', serif", fontSize: '28vw',
           fontWeight: 700, color: '#D4C4B510', lineHeight: 1,
           userSelect: 'none', pointerEvents: 'none',
         }}>B</div>
         <div style={{ maxWidth: '720px', margin: '0 auto', textAlign: 'center', position: 'relative' }}>
-          <p style={{
-            fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-            letterSpacing: '0.28em', textTransform: 'uppercase',
-            color: '#9A8F87', marginBottom: '1.5rem',
-          }}>Our Story</p>
+          <p style={{ ...eyebrowStyle, color: '#9A8F87' }}>Our Story</p>
           <h2 style={{
             fontFamily: "'Playfair Display', serif",
             fontSize: 'clamp(1.8rem, 4vw, 3rem)',
@@ -358,77 +219,55 @@ export default function Home() {
             Each piece is handcrafted in Nigeria — no shortcuts, no compromises. Just clothing made to last.
           </p>
           <Link href="/about" style={{
-            display: 'inline-block', backgroundColor: '#2C2C2C',
-            color: '#FAF7F4', padding: '1rem 2.8rem',
+            display: 'inline-flex', alignItems: 'center', backgroundColor: '#2C2C2C',
+            color: '#FAF7F4', padding: '0 2.5rem', minHeight: '52px',
             fontFamily: "'Jost', sans-serif", fontSize: '0.75rem',
             letterSpacing: '0.18em', textTransform: 'uppercase',
           }}>Meet the Maker</Link>
         </div>
       </section>
 
-      {/* ── Instagram Strip ── */}
-      <section style={{ padding: '6rem 2rem', backgroundColor: '#FAF7F4' }}>
-        <div style={{ maxWidth: '1280px', margin: '0 auto', textAlign: 'center' }}>
-          <a href="https://www.instagram.com/bloomingdeww/" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-            <p style={{
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-              letterSpacing: '0.28em', textTransform: 'uppercase',
-              color: '#C9A882', marginBottom: '0.5rem',
-            }}>Follow us</p>
-            <h2 style={{
-              fontFamily: "'Playfair Display', serif",
-              fontSize: 'clamp(1.6rem, 3vw, 2.2rem)',
-              fontWeight: 500, color: '#2C2C2C', marginBottom: '0.4rem',
-            }}>@bloomingdeww</h2>
-            <p style={{
-              fontFamily: "'Jost', sans-serif", fontSize: '0.82rem',
-              fontWeight: 300, color: '#9A8F87', marginBottom: '3rem',
-            }}>On Instagram for new arrivals, behind the scenes & styling inspo.</p>
+      {/* ── Instagram ──
+          A plain invitation to follow. The four empty placeholder tiles that
+          stood in for posts are gone; there is no feed integration to fill them. */}
+      <section style={{ padding: 'clamp(3rem, 7vw, 5rem) var(--gutter)', backgroundColor: '#FAF7F4', textAlign: 'center' }}>
+        <p style={{ ...eyebrowStyle, marginBottom: '0.5rem' }}>Follow us</p>
+        <h2 style={{
+          fontFamily: "'Playfair Display', serif",
+          fontSize: 'clamp(1.6rem, 3vw, 2.2rem)',
+          fontWeight: 500, color: '#2C2C2C', marginBottom: '0.5rem',
+        }}>
+          <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
+            @bloomingdeww<span className="sr-only"> on Instagram (opens in a new tab)</span>
           </a>
-
-          {/* Placeholder grid for Instagram posts */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }} className="ig-grid">
-            {[0, 1, 2, 3].map(i => (
-              <a key={i} href="https://www.instagram.com/bloomingdeww/" target="_blank" rel="noopener noreferrer" style={{
-                display: 'block', aspectRatio: '1',
-                backgroundColor: i % 2 === 0 ? '#E8DDD3' : '#D4C4B5',
-                position: 'relative', overflow: 'hidden',
-                cursor: 'pointer',
-              }}>
-                <div style={{
-                  position: 'absolute', inset: 0, display: 'flex',
-                  alignItems: 'center', justifyContent: 'center',
-                  background: 'rgba(44,44,44,0)', transition: 'background 0.25s',
-                }} className="ig-hover">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#FAF7F4" strokeWidth="1.5" style={{ opacity: 0, transition: 'opacity 0.25s' }} className="ig-icon">
-                    <rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/>
-                  </svg>
-                </div>
-              </a>
-            ))}
-          </div>
-          <style>{`
-            @media (max-width: 600px) { .ig-grid { grid-template-columns: repeat(2, 1fr) !important; } }
-            .ig-hover:hover { background: rgba(44,44,44,0.35) !important; }
-            .ig-hover:hover .ig-icon { opacity: 1 !important; }
-          `}</style>
-        </div>
+        </h2>
+        <p style={{
+          fontFamily: "'Jost', sans-serif", fontSize: '0.88rem',
+          fontWeight: 300, color: '#9A8F87', marginBottom: '1.75rem',
+        }}>On Instagram for new arrivals, behind the scenes &amp; styling inspiration.</p>
+        <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" style={{
+          display: 'inline-flex', alignItems: 'center', gap: '0.6rem',
+          border: '1px solid #2C2C2C', color: '#2C2C2C', padding: '0 1.75rem', minHeight: '48px',
+          fontFamily: "'Jost', sans-serif", fontSize: '0.75rem',
+          letterSpacing: '0.16em', textTransform: 'uppercase',
+        }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/>
+          </svg>
+          Follow on Instagram
+        </a>
       </section>
 
       {/* ── Newsletter ── */}
-      <section style={{ padding: '7rem 2rem', backgroundColor: '#1A1208', position: 'relative', overflow: 'hidden' }}>
-        <div style={{
+      <section style={{ padding: 'var(--section-y) var(--gutter)', backgroundColor: '#1A1208', position: 'relative', overflow: 'hidden' }}>
+        <div aria-hidden="true" style={{
           position: 'absolute', top: '-10%', right: '-5%',
           width: '40vw', height: '40vw', borderRadius: '50%',
           background: 'radial-gradient(circle, #C9A88212, transparent 70%)',
           pointerEvents: 'none',
         }} />
         <div style={{ maxWidth: '560px', margin: '0 auto', textAlign: 'center', position: 'relative' }}>
-          <p style={{
-            fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-            letterSpacing: '0.28em', textTransform: 'uppercase',
-            color: '#C9A882', marginBottom: '1rem',
-          }}>Stay in the loop</p>
+          <p style={{ ...eyebrowStyle, marginBottom: '1rem' }}>Stay in the loop</p>
           <h2 style={{
             fontFamily: "'Playfair Display', serif",
             fontSize: 'clamp(1.8rem, 3.5vw, 2.6rem)',
@@ -445,171 +284,157 @@ export default function Home() {
             Sign up to hear about new collections, behind-the-scenes, and exclusive early access.
           </p>
           {newsletterStatus === 'sent' ? (
-            <p style={{
+            <p role="status" style={{
               fontFamily: "'Jost', sans-serif", fontSize: '0.9rem',
               fontWeight: 300, color: '#C9A882', letterSpacing: '0.05em',
             }}>
               Thank you — you&apos;re on the list.
             </p>
           ) : (
-            <form onSubmit={handleNewsletterSubmit} style={{ display: 'flex', gap: '0', maxWidth: '440px', margin: '0 auto' }} className="newsletter-form">
-            <input {...honeypotProps} value={honeypot} onChange={e => setHoneypot(e.target.value)} />
+            <form onSubmit={handleNewsletterSubmit} className="newsletter-form">
+              <input {...honeypotProps} value={honeypot} onChange={e => setHoneypot(e.target.value)} />
+              <label htmlFor={emailId} className="sr-only">Email address</label>
               <input
+                id={emailId}
                 type="email"
+                name="email"
+                autoComplete="email"
+                inputMode="email"
+                enterKeyHint="send"
                 required
                 value={newsletterEmail}
                 onChange={e => setNewsletterEmail(e.target.value)}
                 placeholder="Your email address"
+                aria-describedby={newsletterStatus === 'error' ? `${emailId}-error` : undefined}
                 style={{
-                  flex: 1, padding: '1rem 1.2rem',
-                  border: '1px solid #9A8F8750', borderRight: 'none',
+                  flex: 1, minWidth: 0, padding: '0 1.2rem', minHeight: '52px',
+                  border: '1px solid #9A8F8750',
                   backgroundColor: '#ffffff08', color: '#FAF7F4',
-                  fontFamily: "'Jost', sans-serif", fontSize: '0.85rem',
-                  fontWeight: 300, outline: 'none',
+                  fontFamily: "'Jost', sans-serif", fontSize: '1rem',
+                  fontWeight: 300, outline: 'none', borderRadius: 0,
                 }}
               />
               <button type="submit" disabled={newsletterStatus === 'sending'} style={{
-                padding: '1rem 1.5rem', backgroundColor: '#C9A882', color: '#1A1208',
-                border: 'none', fontFamily: "'Jost', sans-serif",
+                padding: '0 1.5rem', minHeight: '52px', backgroundColor: '#C9A882', color: '#1A1208',
+                fontFamily: "'Jost', sans-serif",
                 fontSize: '0.72rem', letterSpacing: '0.15em', textTransform: 'uppercase',
-                cursor: newsletterStatus === 'sending' ? 'default' : 'pointer',
                 whiteSpace: 'nowrap', fontWeight: 500,
-                opacity: newsletterStatus === 'sending' ? 0.7 : 1,
               }}>
                 {newsletterStatus === 'sending' ? 'Signing up…' : 'Sign Up'}
               </button>
             </form>
           )}
           {newsletterStatus === 'error' && (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#C0392B', marginTop: '0.8rem' }}>
+            <p id={`${emailId}-error`} role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', marginTop: '0.8rem' }}>
               Something went wrong. Please try again.
             </p>
           )}
+          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', fontWeight: 300, color: '#9A8F87', marginTop: '1.25rem' }}>
+            See our <Link href="/privacy" style={{ borderBottom: '1px solid #9A8F8780' }}>privacy policy</Link> for how we use your email.
+          </p>
         </div>
-        <style>{`
-          @media (max-width: 480px) {
-            .newsletter-form { flex-direction: column; }
-            .newsletter-form input { border-right: 1px solid #9A8F8750 !important; border-bottom: none; }
-          }
-        `}</style>
       </section>
 
-    </div>
-  );
-}
-
-// Continuous conveyor-belt carousel, CSS-animated (compositor-driven, like
-// the marquee): the slide list renders twice and the track translates -50%
-// on a loop, so the motion is seamless. Pauses on hover/touch.
-function NewCollectionCarousel({ products }: { products: FeaturedProduct[] }) {
-  const [paused, setPaused] = useState(false);
-  // Constant speed regardless of how many pieces are in the collection.
-  const duration = Math.max(20, products.length * 7);
-
-  return (
-    <div
-      style={{ overflow: 'hidden' }}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onTouchStart={() => setPaused(true)}
-      onTouchEnd={() => setTimeout(() => setPaused(false), 4000)}
-    >
-      <div
-        className="nc-belt"
-        style={{
-          display: 'flex', gap: '3px', width: 'max-content',
-          animation: `nc-flow ${duration}s linear infinite`,
-          animationPlayState: paused ? 'paused' : 'running',
-        }}
-      >
-        {[0, 1].map(copy =>
-          products.map((product) => (
-            <div key={`${copy}-${product.id}`} className="nc-slide" aria-hidden={copy === 1}>
-              <NewCollectionCard product={product} />
-            </div>
-          )),
-        )}
-      </div>
       <style>{`
-        @keyframes nc-flow {
-          from { transform: translateX(0); }
-          to { transform: translateX(calc(-50% - 1.5px)); }
+        /* Hero: one column on a phone, copy beside the image from 700px. The
+           height uses svh (the smallest the viewport gets, minus the sticky
+           header), so nothing is cut off and nothing shifts as the mobile
+           URL bar collapses. */
+        .hero-section { display: grid; grid-template-columns: minmax(0, 1fr); }
+        .hero-copy {
+          display: flex; flex-direction: column; justify-content: center;
+          padding: clamp(3rem, 12vw, 5rem) var(--gutter);
+          position: relative; z-index: 2;
         }
-        .nc-slide { width: 29.4vw; flex-shrink: 0; }
-        @media (max-width: 900px) { .nc-slide { width: 49.8vw; } }
-        @media (max-width: 520px) { .nc-slide { width: 72vw; } }
-        @media (prefers-reduced-motion: reduce) { .nc-belt { animation: none !important; } }
+        .hero-media { aspect-ratio: 4 / 5; max-height: 72svh; width: 100%; }
+        .hero-no-image .hero-media { display: none; }
+        .hero-blend {
+          position: absolute; inset: 0; z-index: 3;
+          background: linear-gradient(to bottom, #1A1208 0%, transparent 18%);
+        }
+        @media (min-width: 700px) {
+          .hero-section {
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            min-height: min(calc(100svh - var(--header-h)), 900px);
+          }
+          .hero-copy { padding: clamp(3rem, 6vw, 6rem) clamp(2rem, 5vw, 5rem); }
+          .hero-media, .hero-no-image .hero-media { display: block; aspect-ratio: auto; max-height: none; }
+          .hero-blend { background: linear-gradient(to right, #1A1208 0%, transparent 30%); }
+        }
+        .newsletter-form { display: flex; max-width: 440px; margin: 0 auto; }
+        .newsletter-form input[type='email'] { border-right: none !important; }
+        @media (max-width: 480px) {
+          .newsletter-form { flex-direction: column; gap: 0.75rem; }
+          .newsletter-form input[type='email'] { border-right: 1px solid #9A8F8750 !important; flex: none !important; }
+        }
       `}</style>
     </div>
   );
 }
 
-function NewCollectionCard({ product }: { product: FeaturedProduct }) {
-  const [hovered, setHovered] = useState(false);
-  const { addItem, removeItem, isWishlisted } = useWishlist();
-  const { format } = useCurrency();
-  const wishlisted = isWishlisted(product.id);
-  const mainImage = product.product_images?.[0]?.url;
-  const salePriceUsd = product.discount > 0 ? product.price * (1 - product.discount / 100) : product.price;
+const eyebrowStyle: React.CSSProperties = {
+  fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
+  letterSpacing: '0.28em', textTransform: 'uppercase',
+  color: '#C9A882', marginBottom: '1.2rem',
+};
 
-  const toggleWishlist = (e: React.MouseEvent) => {
-    e.preventDefault();
-    wishlisted
-      ? removeItem(product.id)
-      : addItem({ id: product.id, name: product.name, priceUsd: salePriceUsd, originalPriceUsd: product.discount > 0 ? product.price : undefined, category: '' });
+// A horizontal rail of product cards on native scroll-snap.
+//
+// It replaces a conveyor belt that slid sideways forever: cards moved while
+// people tried to tap them, every card (and photo) was rendered twice to fake
+// the loop, and the duplicate links were hidden from screen readers but still
+// focusable. Here nothing moves unless the visitor swipes, scrolls or uses
+// the arrow buttons (shown only where there is a mouse).
+function ProductRail({ eyebrow, title, products }: { eyebrow: string; title: string; products: ProductCardData[] }) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const headingId = useId();
+
+  const scrollByPage = (direction: 1 | -1) => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    rail.scrollBy({ left: direction * rail.clientWidth * 0.8, behavior: reduce ? 'auto' : 'smooth' });
   };
 
   return (
-    <Link href={`/products/${product.id}`} style={{ textDecoration: 'none', display: 'block' }}>
-      <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
-        <div style={{
-          aspectRatio: '3/4', position: 'relative', overflow: 'hidden',
-          backgroundColor: '#FAF7F4',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>
-          {mainImage ? (
-            <>
-              {/* Blurred echo fills the frame behind the full photo — no
-                  letterboxed strips, and the dress is never cropped. */}
-              <Image src={mainImage} alt="" aria-hidden fill sizes="60px"
-                style={{ objectFit: 'cover', filter: 'blur(24px) saturate(1.05)', transform: 'scale(1.15)', opacity: 0.55 }} />
-              <Image src={mainImage} alt={product.name} fill
-                sizes="(max-width: 768px) 50vw, 25vw"
-                style={{
-                  objectFit: 'contain',
-                  transform: hovered ? 'scale(1.04)' : 'scale(1)', transition: 'transform 0.5s ease',
-                }} />
-            </>
-          ) : (
-            <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#9A8F87' }}>
-              Photo coming soon
-            </span>
-          )}
-          <button onClick={toggleWishlist} style={{
-            position: 'absolute', top: '0.75rem', right: '0.75rem',
-            backgroundColor: '#FAF7F4', border: 'none', cursor: 'pointer',
-            width: '34px', height: '34px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || wishlisted ? 1 : 0, transition: 'opacity 0.2s', zIndex: 2,
+    <section aria-labelledby={headingId} style={{ paddingTop: 'var(--section-y)', backgroundColor: '#FAF7F4' }}>
+      <div className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem', paddingBottom: '2rem' }}>
+        <div style={{ minWidth: 0 }}>
+          <p style={{ ...eyebrowStyle, marginBottom: '0.6rem' }}>{eyebrow}</p>
+          <h2 id={headingId} className="wrap-anywhere" style={{
+            fontFamily: "'Playfair Display', serif",
+            fontSize: 'clamp(1.8rem, 3.5vw, 2.8rem)',
+            fontWeight: 500, color: '#2C2C2C', lineHeight: 1.1,
           }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill={wishlisted ? '#C9A882' : 'none'} stroke={wishlisted ? '#C9A882' : '#2C2C2C'} strokeWidth="1.5">
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
-            </svg>
-          </button>
+            {title}
+          </h2>
         </div>
-        <div style={{ padding: '0.9rem 0.2rem 0' }}>
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 400, color: '#2C2C2C', marginBottom: '0.3rem' }}>
-            {product.name}
-          </p>
-          {product.discount > 0 ? (
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'baseline' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B' }}>{format(salePriceUsd)}</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', fontWeight: 300, color: '#9A8F87', textDecoration: 'line-through' }}>{format(product.price)}</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexShrink: 0 }}>
+          <Link href="/shop" className="tap" style={{
+            fontFamily: "'Jost', sans-serif", fontSize: '0.75rem',
+            letterSpacing: '0.15em', textTransform: 'uppercase',
+            color: '#2C2C2C', textDecoration: 'underline', textUnderlineOffset: '5px',
+          }}>
+            View All<span className="sr-only"> pieces</span>
+          </Link>
+          {products.length > 4 && (
+            <div className="rail-nav">
+              <button type="button" onClick={() => scrollByPage(-1)} aria-label={`Scroll ${title} back`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+              </button>
+              <button type="button" onClick={() => scrollByPage(1)} aria-label={`Scroll ${title} forward`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
+              </button>
             </div>
-          ) : (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>{format(product.price)}</p>
           )}
         </div>
       </div>
-    </Link>
+
+      <div ref={railRef} className="rail" tabIndex={0} role="group" aria-labelledby={headingId}>
+        {products.map(product => (
+          <ProductCard key={product.id} product={product} sizes={RAIL_SIZES} />
+        ))}
+      </div>
+    </section>
   );
 }

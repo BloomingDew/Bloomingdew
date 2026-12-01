@@ -23,7 +23,7 @@ export default function ContactPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        setError(data.error || 'Something went wrong. Please try again or email hello@bloomingdew.com.');
+        setError(data.error || 'Something went wrong. Please try again or email info@bloomingdew.com.');
         return;
       }
       setSent(true);
@@ -38,38 +38,51 @@ export default function ContactPage() {
     <div>
       {/* Hero */}
       <section style={{
-        padding: '6rem 2rem 5rem', textAlign: 'center',
+        padding: 'clamp(3.5rem, 8vw, 6rem) var(--gutter) clamp(3rem, 7vw, 5rem)', textAlign: 'center',
         borderBottom: '1px solid #E8DDD3',
       }}>
         <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.28em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>
-          We'd love to hear from you
+          We&apos;d love to hear from you
         </p>
         <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: 'clamp(2rem, 4vw, 3.2rem)', fontWeight: 500, color: '#2C2C2C', marginBottom: '1rem' }}>
           Get in Touch
         </h1>
         <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', fontWeight: 300, color: '#9A8F87', maxWidth: '460px', margin: '0 auto', lineHeight: 1.8 }}>
-          Questions about an order, a custom piece, or just want to say hello — we're here.
+          Questions about an order, a custom piece, or just want to say hello — we&apos;re here.
         </p>
       </section>
 
-      <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '5rem 2rem 7rem', display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: '6rem', alignItems: 'start' }} className="contact-grid">
+      <div style={{ maxWidth: '1100px', margin: '0 auto', padding: 'clamp(3rem, 7vw, 5rem) var(--gutter) var(--section-y)', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.6fr)', gap: 'clamp(3rem, 7vw, 6rem)', alignItems: 'start' }} className="contact-grid">
 
         {/* Left — contact info */}
         <div>
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.4rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '2rem' }}>
             Contact Information
           </h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {/* Every entry here is a real, working channel: the same email,
+                WhatsApp number and Instagram handle used elsewhere on the
+                site. (The Instagram entry used to be a dead "#" link to the
+                wrong handle.) */}
             {[
-              { label: 'Instagram', value: '@bloomingdew', href: '#' },
-              { label: 'Response Time', value: 'We aim to reply within 48 hours', href: null },
-            ].map(({ label, value, href }) => (
+              { label: 'Email', value: 'info@bloomingdew.com', href: 'mailto:info@bloomingdew.com', external: false },
+              { label: 'WhatsApp', value: 'Message us on WhatsApp', href: 'https://wa.me/2349062013707', external: true },
+              { label: 'Instagram', value: '@bloomingdeww', href: 'https://www.instagram.com/bloomingdeww/', external: true },
+              { label: 'Response Time', value: 'We aim to reply within 48 hours', href: null, external: false },
+            ].map(({ label, value, href, external }) => (
               <div key={label}>
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.4rem' }}>
+                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.1rem' }}>
                   {label}
                 </p>
                 {href ? (
-                  <a href={href} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.92rem', fontWeight: 300, color: '#2C2C2C' }}>{value}</a>
+                  <a
+                    href={href}
+                    className="tap wrap-anywhere"
+                    {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                    style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', fontWeight: 300, color: '#2C2C2C', textDecoration: 'underline', textUnderlineOffset: '4px' }}
+                  >
+                    {value}{external && <span className="sr-only"> (opens in a new tab)</span>}
+                  </a>
                 ) : (
                   <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.92rem', fontWeight: 300, color: '#2C2C2C' }}>{value}</p>
                 )}
@@ -84,30 +97,30 @@ export default function ContactPage() {
             Send a Message
           </h2>
           {sent ? (
-            <div style={{ padding: '2rem', backgroundColor: '#FAF7F4', border: '1px solid #E8DDD3', textAlign: 'center' }}>
+            <div role="status" style={{ padding: '2rem', backgroundColor: '#FAF7F4', border: '1px solid #E8DDD3', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>Message sent.</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>We'll be in touch within 48 hours.</p>
+              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>We&apos;ll be in touch within 48 hours.</p>
             </div>
           ) : (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
             <input {...honeypotProps} value={honeypot} onChange={e => setHoneypot(e.target.value)} />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem' }} className="form-row">
+            <div className="form-row">
               <div>
-                <label style={labelStyle}>First Name</label>
-                <input required style={inputStyle} type="text" placeholder="Jane" value={form.firstName} onChange={e => setForm({...form, firstName: e.target.value})} />
+                <label htmlFor="contact-first-name" style={labelStyle}>First Name</label>
+                <input id="contact-first-name" required style={inputStyle} type="text" placeholder="Jane" value={form.firstName} onChange={e => setForm({...form, firstName: e.target.value})} />
               </div>
               <div>
-                <label style={labelStyle}>Last Name</label>
-                <input style={inputStyle} type="text" placeholder="Doe" value={form.lastName} onChange={e => setForm({...form, lastName: e.target.value})} />
+                <label htmlFor="contact-last-name" style={labelStyle}>Last Name</label>
+                <input id="contact-last-name" style={inputStyle} type="text" placeholder="Doe" value={form.lastName} onChange={e => setForm({...form, lastName: e.target.value})} />
               </div>
             </div>
             <div>
-              <label style={labelStyle}>Email</label>
-              <input required style={inputStyle} type="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({...form, email: e.target.value})} />
+              <label htmlFor="contact-email" style={labelStyle}>Email</label>
+              <input id="contact-email" required style={inputStyle} type="email" autoComplete="email" inputMode="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({...form, email: e.target.value})} />
             </div>
             <div>
-              <label style={labelStyle}>Subject</label>
-              <select style={inputStyle} value={form.subject} onChange={e => setForm({...form, subject: e.target.value})}>
+              <label htmlFor="contact-subject" style={labelStyle}>Subject</label>
+              <select id="contact-subject" style={inputStyle} value={form.subject} onChange={e => setForm({...form, subject: e.target.value})}>
                 <option value="">Select a subject</option>
                 <option>Order Enquiry</option>
                 <option>Custom Order</option>
@@ -117,11 +130,11 @@ export default function ContactPage() {
               </select>
             </div>
             <div>
-              <label style={labelStyle}>Message</label>
-              <textarea required style={{ ...inputStyle, minHeight: '140px', resize: 'vertical' }} placeholder="How can we help?" value={form.message} onChange={e => setForm({...form, message: e.target.value})} />
+              <label htmlFor="contact-message" style={labelStyle}>Message</label>
+              <textarea id="contact-message" required style={{ ...inputStyle, minHeight: '140px', resize: 'vertical' }} placeholder="How can we help?" value={form.message} onChange={e => setForm({...form, message: e.target.value})} />
             </div>
             {error && (
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B' }}>
+              <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B' }}>
                 {error}
               </p>
             )}
@@ -140,8 +153,7 @@ export default function ContactPage() {
 
       <style>{`
         @media (max-width: 768px) {
-          .contact-grid { grid-template-columns: 1fr !important; gap: 3rem !important; }
-          .form-row { grid-template-columns: 1fr !important; }
+          .contact-grid { grid-template-columns: minmax(0, 1fr) !important; }
         }
       `}</style>
     </div>

@@ -105,14 +105,13 @@ function AccountPageInner() {
   // While the auth state resolves, show a light skeleton instead of a blank flash.
   // (Unauthenticated users are redirected away by the effect above.)
   if (loading || !user) return (
-    <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '3rem 2rem 6rem' }}>
-      <div style={{ height: '32px', width: '40%', backgroundColor: '#E8DDD3', marginBottom: '2rem', animation: 'pulse 1.5s infinite' }} />
+    <div aria-busy="true" aria-label="Loading your account" style={{ maxWidth: '1000px', margin: '0 auto', padding: 'clamp(2.5rem, 6vw, 4rem) var(--gutter) var(--section-y)' }}>
+      <div className="skeleton" style={{ height: '32px', width: '40%', marginBottom: '2rem' }} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         {[80, 100, 100, 60].map((w, i) => (
-          <div key={i} style={{ height: '18px', width: `${w}%`, backgroundColor: '#E8DDD3', animation: 'pulse 1.5s infinite' }} />
+          <div key={i} className="skeleton" style={{ height: '18px', width: `${w}%` }} />
         ))}
       </div>
-      <style>{`@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }`}</style>
     </div>
   );
 
@@ -124,14 +123,14 @@ function AccountPageInner() {
   };
 
   return (
-    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '4rem 2rem 6rem' }}>
+    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: 'clamp(2.5rem, 6vw, 4rem) var(--gutter) var(--section-y)' }}>
 
       {showWelcome && (
-        <div style={{ backgroundColor: '#E8F5E9', border: '1px solid #A5D6A7', padding: '1rem 1.5rem', marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div role="status" style={{ backgroundColor: '#E8F5E9', border: '1px solid #A5D6A7', padding: '0.25rem 0.25rem 0.25rem 1.25rem', marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
           <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#2E7D32' }}>
-            Welcome to Bloomingdew, {profile?.first_name}! Your account has been created.
+            Welcome to Bloomingdew{profile?.first_name ? `, ${profile.first_name}` : ''}! Your account has been created.
           </p>
-          <button onClick={() => setShowWelcome(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#2E7D32', fontSize: '1rem' }}>✕</button>
+          <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setShowWelcome(false)} style={{ color: '#2E7D32', fontSize: '1rem' }}><span aria-hidden="true">✕</span></button>
         </div>
       )}
 
@@ -148,18 +147,18 @@ function AccountPageInner() {
         <button onClick={() => { signOut(); router.push('/'); }} style={{
           fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em',
           textTransform: 'uppercase', color: '#9A8F87', background: 'none',
-          border: '1px solid #E8DDD3', padding: '0.6rem 1.2rem', cursor: 'pointer',
+          border: '1px solid #E8DDD3', padding: '0 1.2rem', minHeight: '44px', cursor: 'pointer',
         }}>
           Sign Out
         </button>
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', borderBottom: '1px solid #E8DDD3', marginBottom: '2.5rem', gap: '0' }}>
+      <div role="tablist" aria-label="Account sections" style={{ display: 'flex', borderBottom: '1px solid #E8DDD3', marginBottom: '2rem', gap: '0', overflowX: 'auto', scrollbarWidth: 'none' }}>
         {(['orders', 'profile', 'addresses'] as const).map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} style={{
             fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em',
-            textTransform: 'uppercase', padding: '0.9rem 1.5rem', background: 'none',
+            textTransform: 'uppercase', padding: '0 clamp(0.9rem, 3vw, 1.5rem)', minHeight: '48px', background: 'none', flexShrink: 0,
             border: 'none', borderBottom: `2px solid ${tab === t ? '#2C2C2C' : 'transparent'}`,
             color: tab === t ? '#2C2C2C' : '#9A8F87', cursor: 'pointer',
           }}>
@@ -175,7 +174,7 @@ function AccountPageInner() {
             <div style={{ textAlign: 'center', padding: '5rem 0' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.3rem', color: '#2C2C2C', marginBottom: '0.75rem' }}>No orders yet</p>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87', marginBottom: '2rem' }}>Your order history will appear here.</p>
-              <Link href="/shop" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.15em', textTransform: 'uppercase', padding: '0.9rem 2rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', textDecoration: 'none' }}>
+              <Link href="/shop" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.15em', textTransform: 'uppercase', padding: '0 2rem', minHeight: '50px', display: 'inline-flex', alignItems: 'center', backgroundColor: '#2C2C2C', color: '#FAF7F4' }}>
                 Shop Now
               </Link>
             </div>
@@ -201,7 +200,7 @@ function AccountPageInner() {
                       }}>
                         {order.status?.replace('_', ' ')}
                       </span>
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.9rem', fontWeight: 500, color: '#2C2C2C' }}>
+                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.9rem', fontWeight: 500, color: '#2C2C2C', fontVariantNumeric: 'tabular-nums' }}>
                         ${(Number(order.total) || 0).toFixed(2)}
                       </p>
                     </div>
@@ -210,7 +209,7 @@ function AccountPageInner() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingTop: '1rem', borderTop: '1px solid #F5F5F5' }}>
                       {order.items.map((item, i) => (
                         <p key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#5C5450' }}>
-                          {item.name} — Size {item.size} × {item.quantity}
+                          <span className="wrap-anywhere">{item.name}</span> — Size {item.size} × {item.quantity}
                         </p>
                       ))}
                     </div>
@@ -226,10 +225,10 @@ function AccountPageInner() {
       {tab === 'profile' && (
         <div style={{ maxWidth: '500px' }}>
           {!editProfile ? (
-            <div style={{ border: '1px solid #E8DDD3', padding: '2rem', backgroundColor: '#FFFFFF' }}>
+            <div style={{ border: '1px solid #E8DDD3', padding: 'clamp(1.25rem, 4vw, 2rem)', backgroundColor: '#FFFFFF' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
                 <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C' }}>Personal Details</h2>
-                <button onClick={() => setEditProfile(true)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87', background: 'none', border: '1px solid #E8DDD3', padding: '0.4rem 0.9rem', cursor: 'pointer' }}>
+                <button onClick={() => setEditProfile(true)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87', background: 'none', border: '1px solid #E8DDD3', padding: '0 1rem', minHeight: '44px', cursor: 'pointer' }}>
                   Edit
                 </button>
               </div>
@@ -245,33 +244,33 @@ function AccountPageInner() {
               ))}
             </div>
           ) : (
-            <div style={{ border: '1px solid #E8DDD3', padding: '2rem', backgroundColor: '#FFFFFF' }}>
+            <div style={{ border: '1px solid #E8DDD3', padding: 'clamp(1.25rem, 4vw, 2rem)', backgroundColor: '#FFFFFF' }}>
               <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '1.5rem' }}>Edit Profile</h2>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="form-row">
                   <div>
-                    <label style={fieldLabel}>First Name</label>
-                    <input style={fieldInput} value={profileForm.first_name} onChange={e => setProfileForm({ ...profileForm, first_name: e.target.value })} />
+                    <label htmlFor="account-first-name" style={fieldLabel}>First Name</label>
+                    <input id="account-first-name" style={fieldInput} value={profileForm.first_name} onChange={e => setProfileForm({ ...profileForm, first_name: e.target.value })} />
                   </div>
                   <div>
-                    <label style={fieldLabel}>Last Name</label>
-                    <input style={fieldInput} value={profileForm.last_name} onChange={e => setProfileForm({ ...profileForm, last_name: e.target.value })} />
+                    <label htmlFor="account-last-name" style={fieldLabel}>Last Name</label>
+                    <input id="account-last-name" style={fieldInput} value={profileForm.last_name} onChange={e => setProfileForm({ ...profileForm, last_name: e.target.value })} />
                   </div>
                 </div>
                 <div>
-                  <label style={fieldLabel}>Phone</label>
-                  <PhoneInput
+                  <label htmlFor="account-phone" style={fieldLabel}>Phone</label>
+                  <PhoneInput id="account-phone"
                     value={profileForm.phone}
                     onChange={phone => setProfileForm({ ...profileForm, phone })}
                     inputStyle={fieldInput}
                   />
                 </div>
                 <div>
-                  <label style={fieldLabel}>Birthday</label>
-                  <input type="date" style={fieldInput} value={profileForm.birthday} onChange={e => setProfileForm({ ...profileForm, birthday: e.target.value })} />
+                  <label htmlFor="account-birthday" style={fieldLabel}>Birthday</label>
+                  <input id="account-birthday" type="date" style={fieldInput} value={profileForm.birthday} onChange={e => setProfileForm({ ...profileForm, birthday: e.target.value })} />
                 </div>
                 {saveMsg && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{saveMsg}</p>}
-                {saveProfileError && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B' }}>{saveProfileError}</p>}
+                {saveProfileError && <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B' }}>{saveProfileError}</p>}
                 <div style={{ display: 'flex', gap: '1rem' }}>
                   <button onClick={handleSaveProfile} disabled={saving} style={{ flex: 1, padding: '0.9rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.15em', textTransform: 'uppercase', border: 'none', cursor: 'pointer' }}>
                     {saving ? 'Saving...' : 'Save'}
@@ -293,9 +292,9 @@ function AccountPageInner() {
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>
               {addresses.length} saved address{addresses.length !== 1 ? 'es' : ''}
             </p>
-            <button onClick={() => setShowAddAddress(!showAddAddress)} style={{
+            <button type="button" aria-expanded={showAddAddress} onClick={() => setShowAddAddress(!showAddAddress)} style={{
               fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em',
-              textTransform: 'uppercase', padding: '0.6rem 1.2rem',
+              textTransform: 'uppercase', padding: '0 1.2rem', minHeight: '44px',
               backgroundColor: showAddAddress ? 'transparent' : '#2C2C2C',
               color: showAddAddress ? '#9A8F87' : '#FAF7F4',
               border: '1px solid #2C2C2C', cursor: 'pointer',
@@ -306,52 +305,52 @@ function AccountPageInner() {
 
           {/* Add address form */}
           {showAddAddress && (
-            <div style={{ border: '1px solid #E8DDD3', padding: '2rem', backgroundColor: '#FFFFFF', marginBottom: '1.5rem' }}>
+            <div style={{ border: '1px solid #E8DDD3', padding: 'clamp(1.25rem, 4vw, 2rem)', backgroundColor: '#FFFFFF', marginBottom: '1.5rem' }}>
               <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.1rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '1.5rem' }}>New Address</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
-                  <label style={fieldLabel}>Label</label>
-                  <select style={fieldInput} value={addressForm.label} onChange={e => setAddressForm({ ...addressForm, label: e.target.value })}>
+                  <label htmlFor="account-label" style={fieldLabel}>Label</label>
+                  <select id="account-label" style={fieldInput} value={addressForm.label} onChange={e => setAddressForm({ ...addressForm, label: e.target.value })}>
                     {['Home', 'Work', 'Other'].map(l => <option key={l}>{l}</option>)}
                   </select>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="form-row">
                   <div>
-                    <label style={fieldLabel}>First Name</label>
-                    <input style={fieldInput} value={addressForm.first_name} onChange={e => setAddressForm({ ...addressForm, first_name: e.target.value })} />
+                    <label htmlFor="account-first-name-2" style={fieldLabel}>First Name</label>
+                    <input id="account-first-name-2" style={fieldInput} value={addressForm.first_name} onChange={e => setAddressForm({ ...addressForm, first_name: e.target.value })} />
                   </div>
                   <div>
-                    <label style={fieldLabel}>Last Name</label>
-                    <input style={fieldInput} value={addressForm.last_name} onChange={e => setAddressForm({ ...addressForm, last_name: e.target.value })} />
-                  </div>
-                </div>
-                <div>
-                  <label style={fieldLabel}>Address</label>
-                  <input style={fieldInput} value={addressForm.address} onChange={e => setAddressForm({ ...addressForm, address: e.target.value })} placeholder="123 Example Street" />
-                </div>
-                <div>
-                  <label style={fieldLabel}>Apartment / Suite (optional)</label>
-                  <input style={fieldInput} value={addressForm.apartment} onChange={e => setAddressForm({ ...addressForm, apartment: e.target.value })} />
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                  <div>
-                    <label style={fieldLabel}>City</label>
-                    <input style={fieldInput} value={addressForm.city} onChange={e => setAddressForm({ ...addressForm, city: e.target.value })} placeholder="Lagos" />
-                  </div>
-                  <div>
-                    <label style={fieldLabel}>Postal Code</label>
-                    <input style={fieldInput} value={addressForm.postcode} onChange={e => setAddressForm({ ...addressForm, postcode: e.target.value })} placeholder="100001" />
+                    <label htmlFor="account-last-name-2" style={fieldLabel}>Last Name</label>
+                    <input id="account-last-name-2" style={fieldInput} value={addressForm.last_name} onChange={e => setAddressForm({ ...addressForm, last_name: e.target.value })} />
                   </div>
                 </div>
                 <div>
-                  <label style={fieldLabel}>Phone</label>
-                  <PhoneInput
+                  <label htmlFor="account-address" style={fieldLabel}>Address</label>
+                  <input id="account-address" style={fieldInput} value={addressForm.address} onChange={e => setAddressForm({ ...addressForm, address: e.target.value })} placeholder="123 Example Street" />
+                </div>
+                <div>
+                  <label htmlFor="account-apartment-suite-optional" style={fieldLabel}>Apartment / Suite (optional)</label>
+                  <input id="account-apartment-suite-optional" style={fieldInput} value={addressForm.apartment} onChange={e => setAddressForm({ ...addressForm, apartment: e.target.value })} />
+                </div>
+                <div className="form-row">
+                  <div>
+                    <label htmlFor="account-city" style={fieldLabel}>City</label>
+                    <input id="account-city" style={fieldInput} value={addressForm.city} onChange={e => setAddressForm({ ...addressForm, city: e.target.value })} placeholder="Lagos" />
+                  </div>
+                  <div>
+                    <label htmlFor="account-postal-code" style={fieldLabel}>Postal Code</label>
+                    <input id="account-postal-code" style={fieldInput} value={addressForm.postcode} onChange={e => setAddressForm({ ...addressForm, postcode: e.target.value })} placeholder="100001" />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="account-phone-2" style={fieldLabel}>Phone</label>
+                  <PhoneInput id="account-phone-2"
                     value={addressForm.phone}
                     onChange={phone => setAddressForm({ ...addressForm, phone })}
                     inputStyle={fieldInput}
                   />
                 </div>
-                {saveAddressError && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B' }}>{saveAddressError}</p>}
+                {saveAddressError && <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B' }}>{saveAddressError}</p>}
                 <button onClick={handleSaveAddress} disabled={savingAddress || !addressForm.address || !addressForm.city} style={{
                   padding: '0.9rem', backgroundColor: '#2C2C2C', color: '#FAF7F4',
                   fontFamily: "'Jost', sans-serif", fontSize: '0.75rem',
@@ -364,7 +363,7 @@ function AccountPageInner() {
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: '1rem' }}>
             {addresses.map(addr => (
               <div key={addr.id} style={{ border: `1px solid ${addr.is_default ? '#C9A882' : '#E8DDD3'}`, padding: '1.5rem', backgroundColor: '#FFFFFF', position: 'relative' }}>
                 {addr.is_default && (
@@ -377,13 +376,13 @@ function AccountPageInner() {
                 <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#5C5450', lineHeight: 1.6 }}>
                   {addr.address}<br />{addr.city}, {addr.country}
                 </p>
-                <div style={{ display: 'flex', gap: '1rem', marginTop: '1.25rem' }}>
+                <div style={{ display: 'flex', gap: '1.25rem', marginTop: '0.75rem' }}>
                   {!addr.is_default && (
-                    <button onClick={() => setDefault(addr.id)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: '#9A8F87', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                    <button type="button" className="tap" onClick={() => setDefault(addr.id)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: '#9A8F87', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
                       Set Default
                     </button>
                   )}
-                  <button onClick={() => deleteAddress(addr.id)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: '#C0392B', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                  <button type="button" className="tap" aria-label={`Remove ${addr.label} address`} onClick={() => deleteAddress(addr.id)} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: '#C0392B', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
                     Remove
                   </button>
                 </div>
@@ -419,4 +418,5 @@ const fieldInput: React.CSSProperties = {
   backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3',
   color: '#2C2C2C', fontFamily: "'Jost', sans-serif",
   fontSize: '0.88rem', fontWeight: 300, outline: 'none',
+  minHeight: '48px', borderRadius: 0,
 };

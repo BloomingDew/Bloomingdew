@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import TikTokPixel from './TikTokPixel';
+import ConsentBanner from './ConsentBanner';
 import Navbar from './Navbar';
 import Footer from './Footer';
 import CartDrawer from './CartDrawer';
@@ -31,14 +32,19 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
         <UserProvider>
           <CartProvider>
             <WishlistProvider>
+              {/* First stop for keyboard users: jump past the header. */}
+              <a href="#main" className="skip-link">Skip to content</a>
               <Navbar />
               <CartDrawer />
-              <main style={{ flex: 1 }}>{children}</main>
+              <main id="main" tabIndex={-1} style={{ flex: 1, outline: 'none' }}>{children}</main>
               <Footer />
             </WishlistProvider>
           </CartProvider>
         </UserProvider>
       </CurrencyProvider>
+      {/* The pixel renders nothing, and requests nothing, until the visitor
+          accepts it in the banner. */}
+      <ConsentBanner />
       <TikTokPixel />
     </>
   );
