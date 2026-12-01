@@ -1,12 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSession, supabaseAuth } from '../../../lib/supabase-admin';
-import { supabase } from '../../../lib/supabase';
-import { formatAdminPrice } from '../../../lib/adminCurrency';
 import { uploadSizedImage, removeImageByUrl } from '../../../lib/uploadSizedImage';
 import { toast } from '../../../components/Toast';
+import { PageHeader } from '../../../components/admin/ui';
+import { OrderedProducts, ProductPickGrid } from '../../../components/admin/ProductPicker';
 
 type Product = { id: number; name: string; price: number; featured: boolean; featured_position: number | null; product_images: { url: string }[] };
 
@@ -29,12 +29,7 @@ export default function MediaAdminPage() {
   const [newCollectionError, setNewCollectionError] = useState('');
   const [newCollectionSearch, setNewCollectionSearch] = useState('');
 
-  useEffect(() => {
-    getSession().then(s => { if (!s) router.push('/admin/login'); });
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     const [{ data: prods }, { data: setting }, { data: ncTitle }, { data: ncIds }, { data: marquee }, { data: hero }] = await Promise.all([
       supabaseAuth.from('products').select('id, name, price, featured, featured_position, product_images(url)').eq('available', true).order('name'),
       supabaseAuth.from('site_settings').select('value').eq('key', 'about_image_url').single(),
@@ -56,7 +51,14 @@ export default function MediaAdminPage() {
     setNewCollectionIds(ncIds?.value ? JSON.parse(ncIds.value) : []);
     if (marquee?.value) setMarqueeText(marquee.value);
     setHeroImage(hero?.value ?? null);
-  };
+  }, []);
+
+  useEffect(() => {
+    getSession().then(s => {
+      if (!s) { router.push('/admin/login'); return; }
+      fetchData();
+    });
+  }, [router, fetchData]);
 
   const handleHeroImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -271,360 +273,154 @@ export default function MediaAdminPage() {
 
   const newCollectionProducts = newCollectionIds.map(id => products.find(p => p.id === id)).filter((p): p is Product => p !== undefined);
 
-  return (
-    <div>
-      <div className="adm-legacy" style={{ maxWidth: '1100px' }}>
-        <div style={{ marginBottom: '2.5rem' }}>
-          <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>
-            Media & Content
-          </h2>
-        </div>
+  const saved = (section: typeof savedMsgSection) =>
+    savedMsg && savedMsgSection === section ? <span role="status" className="adm-good">Saved</span> : null;
 
-        {/* Homepage Hero & Marquee */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '2rem', marginBottom: '2rem' }}>
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.4rem' }}>
-              <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C' }}>
-                Homepage Hero &amp; Marquee
-              </h3>
-              {savedMsg && savedMsgSection === 'hero' && (
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{savedMsg}</span>
-              )}
-            </div>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>
-              The large editorial image on the right side of the homepage hero, and the scrolling
-              gold text strip underneath it.
-            </p>
-            {heroError && (
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C62828', marginTop: '0.4rem' }}>{heroError}</p>
-            )}
+  // One image setting: preview, upload/replace and remove.
+  const imageSetting = (opts: {
+    image: string | null; alt: string; uploading: boolean;
+    onUpload: (e: React.ChangeEvent<HTMLInputElement>) => void; onRemove: () => void; hint: string;
+  }) => (
+    <div className="adm-image-setting">
+      <div className="adm-photo-frame">
+        {opts.image ? (
+          /* eslint-disable-next-line @next/next/no-img-element -- admin preview straight from storage */
+          <img src={opts.image} alt={opts.alt} />
+        ) : (
+          <span className="adm-help">No image</span>
+        )}
+        {opts.uploading && (
+          <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(250,247,244,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span role="status">Uploading…</span>
           </div>
-
-          <div style={{ display: 'flex', gap: '2rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            {/* Hero image preview + upload */}
-            <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'flex-start' }}>
-              <div style={{
-                width: '180px', flexShrink: 0,
-                aspectRatio: '4/5', backgroundColor: '#F5F5F5', border: '1px solid #E8DDD3',
-                position: 'relative', overflow: 'hidden',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                {heroImage ? (
-                  <>
-                    <img src={heroImage} alt="Homepage hero" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    <button
-                      onClick={removeHeroImage}
-                      style={{
-                        position: 'absolute', top: '6px', right: '6px',
-                        backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                        width: '24px', height: '24px', cursor: 'pointer', fontSize: '0.7rem',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      }}>✕</button>
-                  </>
-                ) : (
-                  <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87' }}>
-                    No image
-                  </span>
-                )}
-                {uploadingHero && (
-                  <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(250,247,244,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#C9A882' }}>Uploading...</span>
-                  </div>
-                )}
-              </div>
-              <div>
-                <label style={{
-                  display: 'inline-block', padding: '0.6rem 1.5rem',
-                  border: '1px solid #E8DDD3', cursor: 'pointer',
-                  fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-                  letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87',
-                  backgroundColor: '#FAFAFA',
-                }}>
-                  <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleHeroImageUpload} />
-                  {heroImage ? 'Replace Image' : '+ Upload Image'}
-                </label>
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.75rem', maxWidth: '220px' }}>
-                  Recommended: tall portrait image (fills the right half of the hero)
-                </p>
-              </div>
-            </div>
-
-            {/* Marquee text */}
-            <div style={{ flex: '1 1 320px', minWidth: '280px' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.6rem' }}>
-                Marquee Text
-              </p>
-              <input
-                value={marqueeText}
-                onChange={e => setMarqueeText(e.target.value)}
-                placeholder="New Collection · Handmade in Nigeria · Made to Order"
-                style={{ width: '100%', padding: '0.6rem 0.8rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C', outline: 'none', boxSizing: 'border-box' }}
-              />
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.6rem' }}>
-                Separate phrases with &quot;·&quot; — the text repeats in a continuous scroll on the homepage.
-              </p>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
-                <button onClick={saveMarquee} style={{ padding: '0.6rem 1.8rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer' }}>
-                  Save Text
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* New Collection */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '2rem', marginBottom: '2rem' }}>
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.4rem' }}>
-              <input
-                value={newCollectionTitle}
-                onChange={e => setNewCollectionTitle(e.target.value)}
-                style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C', border: 'none', borderBottom: '1px solid #E8DDD3', outline: 'none', background: 'transparent', minWidth: '200px' }}
-              />
-              {savedMsg && savedMsgSection === 'new_collection' && (
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{savedMsg}</span>
-              )}
-            </div>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>
-              The first product section on the homepage (under the hero, labeled &quot;Just Arrived&quot;). Edit the title above and select up to 8 products. Currently selected {newCollectionProducts.length} product{newCollectionProducts.length !== 1 ? 's' : ''}. If no products are selected, the section is hidden on the homepage.
-            </p>
-            {newCollectionError && (
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C62828', marginTop: '0.4rem' }}>{newCollectionError}</p>
-            )}
-          </div>
-
-          {/* Currently selected */}
-          {newCollectionProducts.length > 0 && (
-            <div style={{ marginBottom: '2rem' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>
-                Currently Selected
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                {newCollectionProducts.map((p, idx) => (
-                  <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.4rem 0.8rem', backgroundColor: '#FAF7F4', border: '1px solid #C9A882' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', marginRight: '0.25rem' }}>
-                      <button
-                        onClick={() => moveNewCollection(idx, -1)}
-                        disabled={idx === 0}
-                        style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#D4C4B5' : '#9A8F87', fontSize: '0.65rem', lineHeight: 1, padding: '1px 3px' }}
-                        title="Move up"
-                      >▲</button>
-                      <button
-                        onClick={() => moveNewCollection(idx, 1)}
-                        disabled={idx === newCollectionProducts.length - 1}
-                        style={{ background: 'none', border: 'none', cursor: idx === newCollectionProducts.length - 1 ? 'default' : 'pointer', color: idx === newCollectionProducts.length - 1 ? '#D4C4B5' : '#9A8F87', fontSize: '0.65rem', lineHeight: 1, padding: '1px 3px' }}
-                        title="Move down"
-                      >▼</button>
-                    </div>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', flex: 1 }}>{p.name}</span>
-                    <button onClick={() => toggleNewCollection(p.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9A8F87', fontSize: '0.8rem' }}>✕</button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Search */}
-          <input
-            placeholder="Search products..."
-            value={newCollectionSearch}
-            onChange={e => setNewCollectionSearch(e.target.value)}
-            style={{ padding: '0.5rem 0.75rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', outline: 'none', width: '100%', marginBottom: '1rem' }}
-          />
-
-          {/* All products grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '1rem' }}>
-            {products.filter(p => p.name.toLowerCase().includes(newCollectionSearch.toLowerCase())).map(product => {
-              const selected = newCollectionIds.includes(product.id);
-              return (
-                <div key={product.id} style={{
-                  display: 'flex', gap: '0.75rem', alignItems: 'center',
-                  padding: '0.75rem', border: `1px solid ${selected ? '#C9A882' : '#E8DDD3'}`,
-                  backgroundColor: selected ? '#FAF7F4' : '#FFFFFF',
-                  cursor: 'pointer',
-                }} onClick={() => toggleNewCollection(product.id)}>
-                  <div style={{ width: '44px', height: '56px', flexShrink: 0, overflow: 'hidden', background: 'linear-gradient(150deg, #F0E8E0, #D4C4B5)' }}>
-                    {product.product_images?.[0] && (
-                      <img src={product.product_images[0].url} alt={product.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    )}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', marginBottom: '0.2rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {product.name}
-                    </p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{formatAdminPrice(product.price)}</p>
-                  </div>
-                  <div style={{
-                    width: '20px', height: '20px', flexShrink: 0, borderRadius: '50%',
-                    border: `2px solid ${selected ? '#C9A882' : '#E8DDD3'}`,
-                    backgroundColor: selected ? '#C9A882' : 'transparent',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  }}>
-                    {selected && <span style={{ color: '#FAF7F4', fontSize: '0.6rem' }}>✓</span>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.5rem' }}>
-            <button onClick={saveNewCollection} style={{ padding: '0.6rem 1.8rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer' }}>
-              Save
-            </button>
-          </div>
-        </div>
-
-        {/* Best Sellers */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '2rem', marginBottom: '2rem' }}>
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.4rem' }}>
-              <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C' }}>
-                Best Sellers
-              </h3>
-              {savedMsg && savedMsgSection === 'featured' && (
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{savedMsg}</span>
-              )}
-            </div>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>
-              The second product section on the homepage (labeled &quot;Customer Favourites&quot;). Select up to 8 products. Currently selected {featuredProducts.length} product{featuredProducts.length !== 1 ? 's' : ''}.
-            </p>
-            {featuredError && (
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C62828', marginTop: '0.4rem' }}>{featuredError}</p>
-            )}
-          </div>
-
-          {/* Currently featured */}
-          {featuredProducts.length > 0 && (
-            <div style={{ marginBottom: '2rem' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>
-                Currently Featured
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                {featuredProducts.map((p, idx) => (
-                  <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.4rem 0.8rem', backgroundColor: '#FAF7F4', border: '1px solid #C9A882' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', marginRight: '0.25rem' }}>
-                      <button
-                        onClick={() => moveFeatured(idx, -1)}
-                        disabled={idx === 0}
-                        style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#D4C4B5' : '#9A8F87', fontSize: '0.65rem', lineHeight: 1, padding: '1px 3px' }}
-                        title="Move up"
-                      >▲</button>
-                      <button
-                        onClick={() => moveFeatured(idx, 1)}
-                        disabled={idx === featuredProducts.length - 1}
-                        style={{ background: 'none', border: 'none', cursor: idx === featuredProducts.length - 1 ? 'default' : 'pointer', color: idx === featuredProducts.length - 1 ? '#D4C4B5' : '#9A8F87', fontSize: '0.65rem', lineHeight: 1, padding: '1px 3px' }}
-                        title="Move down"
-                      >▼</button>
-                    </div>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', flex: 1 }}>{p.name}</span>
-                    <button onClick={() => toggleFeatured(p.id, true)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9A8F87', fontSize: '0.8rem' }}>✕</button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* All products list */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '1rem' }}>
-            {products.map(product => (
-              <div key={product.id} style={{
-                display: 'flex', gap: '0.75rem', alignItems: 'center',
-                padding: '0.75rem', border: `1px solid ${product.featured ? '#C9A882' : '#E8DDD3'}`,
-                backgroundColor: product.featured ? '#FAF7F4' : '#FFFFFF',
-                cursor: 'pointer',
-              }} onClick={() => toggleFeatured(product.id, product.featured)}>
-                {/* Thumbnail */}
-                <div style={{ width: '44px', height: '56px', flexShrink: 0, overflow: 'hidden', background: 'linear-gradient(150deg, #F0E8E0, #D4C4B5)' }}>
-                  {product.product_images?.[0] && (
-                    <img src={product.product_images[0].url} alt={product.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  )}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', marginBottom: '0.2rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {product.name}
-                  </p>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{formatAdminPrice(product.price)}</p>
-                </div>
-                <div style={{
-                  width: '20px', height: '20px', flexShrink: 0, borderRadius: '50%',
-                  border: `2px solid ${product.featured ? '#C9A882' : '#E8DDD3'}`,
-                  backgroundColor: product.featured ? '#C9A882' : 'transparent',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  {product.featured && <span style={{ color: '#FAF7F4', fontSize: '0.6rem' }}>✓</span>}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* About Page Image */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '2rem' }}>
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.4rem' }}>
-              <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C' }}>
-                About Page Image
-              </h3>
-              {savedMsg && savedMsgSection === 'about' && (
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{savedMsg}</span>
-              )}
-            </div>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>
-              Shown on the About page (&quot;Our Story&quot;), next to the &quot;The woman behind Bloomingdew&quot; text. Not on the homepage.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '2rem', alignItems: 'flex-start' }}>
-            {/* Preview */}
-            <div style={{
-              width: '180px', flexShrink: 0,
-              aspectRatio: '4/5', backgroundColor: '#F5F5F5', border: '1px solid #E8DDD3',
-              position: 'relative', overflow: 'hidden',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>
-              {aboutImage ? (
-                <>
-                  <img src={aboutImage} alt="About page" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  <button
-                    onClick={removeAboutImage}
-                    style={{
-                      position: 'absolute', top: '6px', right: '6px',
-                      backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                      width: '24px', height: '24px', cursor: 'pointer', fontSize: '0.7rem',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>✕</button>
-                </>
-              ) : (
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87' }}>
-                  No image
-                </span>
-              )}
-              {uploadingAbout && (
-                <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(250,247,244,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#C9A882' }}>Uploading...</span>
-                </div>
-              )}
-            </div>
-
-            {/* Upload button */}
-            <div>
-              <label style={{
-                display: 'inline-block', padding: '0.6rem 1.5rem',
-                border: '1px solid #E8DDD3', cursor: 'pointer',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-                letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87',
-                backgroundColor: '#FAFAFA',
-              }}>
-                <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleAboutImageUpload} />
-                {aboutImage ? 'Replace Image' : '+ Upload Image'}
-              </label>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.75rem' }}>
-                Recommended: portrait orientation (4:5 ratio)
-              </p>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
+      <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+        <div className="adm-row-actions">
+          <label className="adm-btn adm-btn--secondary adm-upload">
+            <input type="file" accept="image/*" onChange={opts.onUpload} />
+            {opts.image ? 'Replace image' : 'Upload image'}
+          </label>
+          {opts.image && <button type="button" className="adm-btn adm-btn--danger" onClick={opts.onRemove}>Remove</button>}
+        </div>
+        <p className="adm-help" style={{ marginTop: '0.75rem' }}>{opts.hint}</p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="adm-page">
+      <PageHeader title="Content" subtitle="Images, text and product picks shown on the homepage and About page." />
+
+      {/* Homepage Hero & Marquee */}
+      <section className="adm-card adm-card--pad adm-section" aria-labelledby="content-hero">
+        <div className="adm-panel-section-head">
+          <h2 id="content-hero" className="adm-section-title" style={{ marginBottom: 0 }}>Homepage hero and marquee</h2>
+          {saved('hero')}
+        </div>
+        <p className="adm-help" style={{ marginBottom: '1rem' }}>
+          The large editorial image on the right side of the homepage hero, and the scrolling
+          gold text strip underneath it.
+        </p>
+        {heroError && <p role="alert" className="adm-bad" style={{ marginBottom: '0.75rem' }}>{heroError}</p>}
+
+        {imageSetting({
+          image: heroImage, alt: 'Homepage hero', uploading: uploadingHero,
+          onUpload: handleHeroImageUpload, onRemove: removeHeroImage,
+          hint: 'Recommended: tall portrait image (fills the right half of the hero).',
+        })}
+
+        <div style={{ marginTop: '1.25rem' }}>
+          <label className="adm-label" htmlFor="content-marquee">Marquee text</label>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <input
+              id="content-marquee"
+              className="adm-input"
+              style={{ flex: '1 1 260px', width: 'auto' }}
+              value={marqueeText}
+              onChange={e => setMarqueeText(e.target.value)}
+              placeholder="New Collection · Handmade in Nigeria · Made to Order"
+            />
+            <button type="button" className="adm-btn adm-btn--primary" onClick={saveMarquee}>Save text</button>
+          </div>
+          <p className="adm-help" style={{ marginTop: '0.5rem' }}>
+            Separate phrases with &quot;·&quot;. The text repeats in a continuous scroll on the homepage.
+          </p>
+        </div>
+      </section>
+
+      {/* New Collection */}
+      <section className="adm-card adm-card--pad adm-section" aria-labelledby="content-new">
+        <div className="adm-panel-section-head">
+          <h2 id="content-new" className="adm-section-title" style={{ marginBottom: 0 }}>First homepage section</h2>
+          {saved('new_collection')}
+        </div>
+        <p className="adm-help" style={{ marginBottom: '1rem' }}>
+          The first product section on the homepage (under the hero, labeled &quot;Just Arrived&quot;). Set its title and
+          select up to 8 products. Currently selected {newCollectionProducts.length} product{newCollectionProducts.length !== 1 ? 's' : ''}.
+          If no products are selected, the section is hidden on the homepage. Changes here are not live until you press Save.
+        </p>
+        {newCollectionError && <p role="alert" className="adm-bad" style={{ marginBottom: '0.75rem' }}>{newCollectionError}</p>}
+
+        <div style={{ marginBottom: '1.25rem', maxWidth: '420px' }}>
+          <label className="adm-label" htmlFor="content-new-title">Section title</label>
+          <input id="content-new-title" className="adm-input" value={newCollectionTitle} onChange={e => setNewCollectionTitle(e.target.value)} />
+        </div>
+
+        <OrderedProducts label="Currently selected, in order" products={newCollectionProducts} onMove={moveNewCollection} onRemove={toggleNewCollection} />
+
+        <p className="adm-label">Choose products</p>
+        <ProductPickGrid
+          products={products}
+          isSelected={id => newCollectionIds.includes(id)}
+          onToggle={toggleNewCollection}
+          search={newCollectionSearch}
+          onSearch={setNewCollectionSearch}
+          searchLabel="Search products for the first homepage section"
+        />
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
+          <button type="button" className="adm-btn adm-btn--primary" onClick={saveNewCollection}>Save</button>
+        </div>
+      </section>
+
+      {/* Best Sellers */}
+      <section className="adm-card adm-card--pad adm-section" aria-labelledby="content-best">
+        <div className="adm-panel-section-head">
+          <h2 id="content-best" className="adm-section-title" style={{ marginBottom: 0 }}>Best sellers</h2>
+          {saved('featured')}
+        </div>
+        <p className="adm-help" style={{ marginBottom: '1rem' }}>
+          The second product section on the homepage (labeled &quot;Customer Favourites&quot;). Select up to 8 products.
+          Currently selected {featuredProducts.length} product{featuredProducts.length !== 1 ? 's' : ''}. Each change here is saved straight away.
+        </p>
+        {featuredError && <p role="alert" className="adm-bad" style={{ marginBottom: '0.75rem' }}>{featuredError}</p>}
+
+        <OrderedProducts label="Currently featured, in order" products={featuredProducts} onMove={moveFeatured} onRemove={id => toggleFeatured(id, true)} />
+
+        <p className="adm-label">Choose products</p>
+        <ProductPickGrid
+          products={products}
+          isSelected={id => !!products.find(p => p.id === id)?.featured}
+          onToggle={id => toggleFeatured(id, !!products.find(p => p.id === id)?.featured)}
+        />
+      </section>
+
+      {/* About Page Image */}
+      <section className="adm-card adm-card--pad adm-section" aria-labelledby="content-about">
+        <div className="adm-panel-section-head">
+          <h2 id="content-about" className="adm-section-title" style={{ marginBottom: 0 }}>About page image</h2>
+          {saved('about')}
+        </div>
+        <p className="adm-help" style={{ marginBottom: '1rem' }}>
+          Shown on the About page (&quot;Our Story&quot;), next to the &quot;The woman behind Bloomingdew&quot; text. Not on the homepage.
+        </p>
+        {imageSetting({
+          image: aboutImage, alt: 'About page', uploading: uploadingAbout,
+          onUpload: handleAboutImageUpload, onRemove: removeAboutImage,
+          hint: 'Recommended: portrait orientation (4:5 ratio).',
+        })}
+      </section>
     </div>
   );
 }

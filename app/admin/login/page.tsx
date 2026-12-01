@@ -1,12 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { signIn } from '../../../lib/supabase-admin';
 import PasswordInput from '../../../components/PasswordInput';
 
 export default function AdminLoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -30,48 +28,34 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <div style={{
-      minHeight: '100vh', display: 'flex', alignItems: 'center',
-      justifyContent: 'center', backgroundColor: '#FAF7F4', padding: '2rem',
-    }}>
-      <div style={{ width: '100%', maxWidth: '400px' }}>
-        <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
-          <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.8rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.5rem' }}>
-            Bloomingdew
-          </h1>
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#9A8F87' }}>
-            Admin
-          </p>
+    <div className="adm-login">
+      <div className="adm-login-card">
+        <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
+          <h1 className="adm-title" style={{ fontSize: '1.875rem' }}>Bloomingdew</h1>
+          <p className="adm-label" style={{ marginTop: '0.375rem', letterSpacing: '0.16em', fontWeight: 400 }}>Admin</p>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
-            <label style={labelStyle}>Email</label>
+            <label className="adm-label" htmlFor="login-email">Email</label>
             <input
+              id="login-email"
+              className="adm-input"
               type="email" required value={email}
+              autoComplete="username" autoCapitalize="none" autoCorrect="off"
               onChange={e => setEmail(e.target.value)}
-              style={inputStyle} placeholder="Email address"
+              placeholder="Email address"
             />
           </div>
           <div>
-            <label style={labelStyle}>Password</label>
-            <PasswordInput required value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} placeholder="Password" />
+            <label className="adm-label" htmlFor="login-password">Password</label>
+            <PasswordInput id="login-password" style={passwordStyle} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" />
           </div>
 
-          {error && (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B', textAlign: 'center' }}>
-              {error}
-            </p>
-          )}
+          {error && <p role="alert" className="adm-bad" style={{ textAlign: 'center' }}>{error}</p>}
 
-          <button type="submit" disabled={loading} style={{
-            padding: '1.1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4',
-            fontFamily: "'Jost', sans-serif", fontSize: '0.78rem',
-            letterSpacing: '0.18em', textTransform: 'uppercase',
-            border: 'none', cursor: 'pointer', opacity: loading ? 0.7 : 1,
-            marginTop: '0.5rem',
-          }}>
-            {loading ? 'Signing in...' : 'Sign In'}
+          <button type="submit" className="adm-btn adm-btn--primary adm-btn--block" disabled={loading} style={{ marginTop: '0.5rem' }}>
+            {loading ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </div>
@@ -79,15 +63,10 @@ export default function AdminLoginPage() {
   );
 }
 
-const labelStyle: React.CSSProperties = {
-  display: 'block', fontFamily: "'Jost', sans-serif",
-  fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase',
-  color: '#9A8F87', marginBottom: '0.5rem',
-};
-
-const inputStyle: React.CSSProperties = {
-  width: '100%', padding: '0.85rem 1rem',
-  backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3',
-  color: '#2C2C2C', fontFamily: "'Jost', sans-serif",
-  fontSize: '0.88rem', fontWeight: 300, outline: 'none',
+// PasswordInput is shared with the storefront and takes a style, not a class:
+// these are the .adm-input values.
+const passwordStyle: React.CSSProperties = {
+  width: '100%', minHeight: '48px', padding: '0 3rem 0 0.75rem',
+  backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', borderRadius: '2px',
+  color: '#2C2C2C', fontFamily: 'var(--sans)', fontSize: '16px', fontWeight: 400, outline: 'none',
 };

@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSession } from '../../../lib/supabase-admin';
 import { toast } from '../../../components/Toast';
+import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
 
 type Discount = {
   id: string;
@@ -31,17 +32,27 @@ export default function DiscountsPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyForm);
 
-  useEffect(() => {
-    getSession().then(s => { if (!s) router.push('/admin/login'); });
-    fetchDiscounts();
+  const [loadError, setLoadError] = useState('');
+
+  const fetchDiscounts = useCallback(async () => {
+    const res = await fetch('/api/admin/discounts').catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) {
+      setDiscounts(data.discounts || []);
+      setLoadError('');
+    } else {
+      // Say so rather than show "no codes yet" when the list simply didn't load.
+      setLoadError(`Could not load discount codes${data.error ? `: ${data.error}` : '.'}`);
+    }
+    setLoading(false);
   }, []);
 
-  const fetchDiscounts = async () => {
-    const res = await fetch('/api/admin/discounts');
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) setDiscounts(data.discounts || []);
-    setLoading(false);
-  };
+  useEffect(() => {
+    getSession().then(s => {
+      if (!s) { router.push('/admin/login'); return; }
+      fetchDiscounts();
+    });
+  }, [router, fetchDiscounts]);
 
   const createDiscount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,159 +109,105 @@ export default function DiscountsPage() {
   };
 
   return (
-    <div>
-      <div className="adm-legacy" style={{ maxWidth: '1000px' }}>
+    <div className="adm-page">
+      <PageHeader title="Discount codes" subtitle="Promotional codes customers can apply at checkout." />
 
-        <div style={{ marginBottom: '1.5rem' }}>
-          <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>Discount Codes</h2>
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.3rem' }}>
-            Create and manage promotional codes customers can apply at checkout.
-          </p>
-        </div>
-
-        {/* Create form card */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '1.5rem', marginBottom: '2rem' }}>
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>
-            New Code
-          </p>
-          <form onSubmit={createDiscount}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-              <div>
-                <label style={labelStyle}>Code *</label>
-                <input required style={inputStyle} value={form.code}
-                  onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="WELCOME10" />
-              </div>
-              <div>
-                <label style={labelStyle}>Type *</label>
-                <select style={inputStyle} value={form.type}
-                  onChange={e => setForm({ ...form, type: e.target.value as 'percent' | 'fixed' })}>
-                  <option value="percent">Percent off</option>
-                  <option value="fixed">Fixed amount (USD)</option>
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>{form.type === 'percent' ? 'Percent *' : 'Amount (USD) *'}</label>
-                <input required type="number" min="0.01" step="0.01" max={form.type === 'percent' ? 100 : undefined}
-                  style={inputStyle} value={form.value}
-                  onChange={e => setForm({ ...form, value: e.target.value })}
-                  placeholder={form.type === 'percent' ? '10' : '10.00'} />
-              </div>
-              <div>
-                <label style={labelStyle}>Min Subtotal (USD)</label>
-                <input type="number" min="0" step="0.01" style={inputStyle} value={form.min_subtotal}
-                  onChange={e => setForm({ ...form, min_subtotal: e.target.value })} placeholder="0" />
-              </div>
+      <section className="adm-card adm-card--pad adm-section" aria-labelledby="new-code">
+        <h2 id="new-code" className="adm-section-title">New code</h2>
+        <form onSubmit={createDiscount}>
+          <div className="adm-form-grid" style={{ marginBottom: '1rem' }}>
+            <div>
+              <label className="adm-label" htmlFor="dc-code">Code *</label>
+              <input id="dc-code" required className="adm-input" value={form.code} autoCapitalize="characters" autoCorrect="off"
+                onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="WELCOME10" />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
-              <div>
-                <label style={labelStyle}>Starts (optional)</label>
-                <input type="datetime-local" style={inputStyle} value={form.starts_at}
-                  onChange={e => setForm({ ...form, starts_at: e.target.value })} />
-              </div>
-              <div>
-                <label style={labelStyle}>Expires (optional)</label>
-                <input type="datetime-local" style={inputStyle} value={form.expires_at}
-                  onChange={e => setForm({ ...form, expires_at: e.target.value })} />
-              </div>
-              <div>
-                <label style={labelStyle}>Max Uses (optional)</label>
-                <input type="number" min="1" step="1" style={inputStyle} value={form.max_uses}
-                  onChange={e => setForm({ ...form, max_uses: e.target.value })} placeholder="Unlimited" />
-              </div>
+            <div>
+              <label className="adm-label" htmlFor="dc-type">Type *</label>
+              <select id="dc-type" className="adm-select" value={form.type}
+                onChange={e => setForm({ ...form, type: e.target.value as 'percent' | 'fixed' })}>
+                <option value="percent">Percent off</option>
+                <option value="fixed">Fixed amount (USD)</option>
+              </select>
             </div>
-            <button type="submit" disabled={saving} style={{
-              padding: '0.7rem 1.8rem', backgroundColor: saving ? '#9A8F87' : '#2C2C2C', color: '#FAF7F4',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em',
-              textTransform: 'uppercase', border: 'none', cursor: saving ? 'not-allowed' : 'pointer',
-            }}>
-              {saving ? 'Creating…' : 'Create Code'}
-            </button>
-          </form>
-        </div>
-
-        {/* List */}
-        {loading ? (
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading...</p>
-        ) : discounts.length === 0 ? (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '4rem', textAlign: 'center' }}>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>No discount codes yet</p>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>Create your first code above.</p>
+            <div>
+              <label className="adm-label" htmlFor="dc-value">{form.type === 'percent' ? 'Percent *' : 'Amount (USD) *'}</label>
+              <input id="dc-value" required type="number" inputMode="decimal" min="0.01" step="0.01" max={form.type === 'percent' ? 100 : undefined}
+                className="adm-input" value={form.value}
+                onChange={e => setForm({ ...form, value: e.target.value })}
+                placeholder={form.type === 'percent' ? '10' : '10.00'} />
+            </div>
+            <div>
+              <label className="adm-label" htmlFor="dc-min">Minimum subtotal (USD)</label>
+              <input id="dc-min" type="number" inputMode="decimal" min="0" step="0.01" className="adm-input" value={form.min_subtotal}
+                onChange={e => setForm({ ...form, min_subtotal: e.target.value })} placeholder="0" />
+            </div>
+            <div>
+              <label className="adm-label" htmlFor="dc-starts">Starts (optional)</label>
+              <input id="dc-starts" type="datetime-local" className="adm-input" value={form.starts_at}
+                onChange={e => setForm({ ...form, starts_at: e.target.value })} />
+            </div>
+            <div>
+              <label className="adm-label" htmlFor="dc-expires">Expires (optional)</label>
+              <input id="dc-expires" type="datetime-local" className="adm-input" value={form.expires_at}
+                onChange={e => setForm({ ...form, expires_at: e.target.value })} />
+            </div>
+            <div>
+              <label className="adm-label" htmlFor="dc-max">Maximum uses (optional)</label>
+              <input id="dc-max" type="number" inputMode="numeric" min="1" step="1" className="adm-input" value={form.max_uses}
+                onChange={e => setForm({ ...form, max_uses: e.target.value })} placeholder="Unlimited" />
+            </div>
           </div>
-        ) : (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <button type="submit" className="adm-btn adm-btn--primary" disabled={saving}>
+            {saving ? 'Creating…' : 'Create code'}
+          </button>
+        </form>
+      </section>
+
+      {loadError ? (
+        <Notice tone="error" action={<button type="button" className="adm-btn adm-btn--secondary" onClick={fetchDiscounts}>Try again</button>}>
+          {loadError}
+        </Notice>
+      ) : (
+        <div className="adm-table-wrap">
+          {loading ? <SkeletonRows rows={4} /> : discounts.length === 0 ? (
+            <EmptyState title="No discount codes yet">Create your first code above.</EmptyState>
+          ) : (
+            <table className="adm-table adm-table--static adm-table--stack adm-table--stack-lg">
               <thead>
-                <tr style={{ borderBottom: '1px solid #E8DDD3' }}>
-                  {['Code', 'Discount', 'Min Subtotal', 'Window', 'Uses', 'Status', ''].map(h => (
-                    <th key={h} style={{
-                      textAlign: 'left', padding: '0.9rem 1.2rem',
-                      fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', letterSpacing: '0.12em',
-                      textTransform: 'uppercase', color: '#9A8F87', fontWeight: 500,
-                    }}>{h}</th>
-                  ))}
+                <tr>
+                  <th>Code</th>
+                  <th style={{ width: '9%' }}>Discount</th>
+                  <th style={{ width: '12%' }}>Min subtotal</th>
+                  <th style={{ width: '20%' }}>When</th>
+                  <th style={{ width: '13%' }}>Uses</th>
+                  <th style={{ width: '104px' }}>Status</th>
+                  <th style={{ width: '212px' }}><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
                 {discounts.map(d => (
-                  <tr key={d.id} style={{ borderBottom: '1px solid #E8DDD3', opacity: d.active ? 1 : 0.6 }}>
-                    <td style={{ ...cellStyle, fontWeight: 500, letterSpacing: '0.08em' }}>{d.code}</td>
-                    <td style={cellStyle}>{d.type === 'percent' ? `${Number(d.value)}%` : `$${Number(d.value).toFixed(2)}`}</td>
-                    <td style={cellStyle}>{Number(d.min_subtotal) > 0 ? `$${Number(d.min_subtotal).toFixed(2)}` : '—'}</td>
-                    <td style={cellStyle}>{fmtWindow(d)}</td>
-                    <td style={cellStyle}>{d.use_count} / {d.max_uses ?? '∞'}</td>
-                    <td style={cellStyle}>
-                      <span style={{
-                        padding: '0.2rem 0.6rem', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                        fontFamily: "'Jost', sans-serif",
-                        backgroundColor: d.active ? '#E8F5E9' : '#F5F5F5',
-                        color: d.active ? '#2E7D32' : '#9A8F87',
-                      }}>
-                        {d.active ? 'Active' : 'Inactive'}
+                  <tr key={d.id} data-dim={!d.active}>
+                    <td className="adm-td-main"><span className="adm-wrap" style={{ fontWeight: 600, letterSpacing: '0.06em' }}>{d.code}</span></td>
+                    <td data-label="Discount" className="adm-num">{d.type === 'percent' ? `${Number(d.value)}%` : `$${Number(d.value).toFixed(2)}`}</td>
+                    <td data-label="Min subtotal" className="adm-num">{Number(d.min_subtotal) > 0 ? `$${Number(d.min_subtotal).toFixed(2)}` : 'None'}</td>
+                    <td data-label="When">{fmtWindow(d)}</td>
+                    <td data-label="Uses" className="adm-num">{d.use_count} of {d.max_uses ?? 'unlimited'}</td>
+                    <td><span className="adm-pill" data-tone={d.active ? 'good' : 'waiting'}>{d.active ? 'Active' : 'Inactive'}</span></td>
+                    <td className="adm-td-actions">
+                      <span className="adm-row-actions">
+                        <button type="button" className="adm-btn adm-btn--secondary" onClick={() => toggleActive(d)}>
+                          {d.active ? 'Deactivate' : 'Activate'}
+                        </button>
+                        <button type="button" className="adm-btn adm-btn--danger" onClick={() => deleteDiscount(d)} aria-label={`Delete code ${d.code}`}>Delete</button>
                       </span>
-                    </td>
-                    <td style={{ ...cellStyle, whiteSpace: 'nowrap' }}>
-                      <button onClick={() => toggleActive(d)} style={{
-                        padding: '0.4rem 0.9rem', backgroundColor: 'transparent',
-                        color: d.active ? '#9A8F87' : '#2E7D32',
-                        border: `1px solid ${d.active ? '#9A8F87' : '#2E7D32'}`,
-                        fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', letterSpacing: '0.1em',
-                        textTransform: 'uppercase', cursor: 'pointer', marginRight: '0.5rem',
-                      }}>
-                        {d.active ? 'Deactivate' : 'Activate'}
-                      </button>
-                      <button onClick={() => deleteDiscount(d)} style={{
-                        padding: '0.4rem 0.9rem', backgroundColor: 'transparent', color: '#C62828',
-                        border: '1px solid #C62828', fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer',
-                      }}>
-                        Delete
-                      </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-
-const labelStyle: React.CSSProperties = {
-  display: 'block', fontFamily: "'Jost', sans-serif",
-  fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase',
-  color: '#9A8F87', marginBottom: '0.4rem',
-};
-
-const inputStyle: React.CSSProperties = {
-  width: '100%', padding: '0.6rem 0.8rem', boxSizing: 'border-box',
-  backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3',
-  color: '#2C2C2C', fontFamily: "'Jost', sans-serif",
-  fontSize: '0.85rem', fontWeight: 300, outline: 'none',
-};
-
-const cellStyle: React.CSSProperties = {
-  padding: '0.9rem 1.2rem', fontFamily: "'Jost', sans-serif",
-  fontSize: '0.82rem', color: '#2C2C2C',
-};
