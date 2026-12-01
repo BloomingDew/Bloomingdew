@@ -61,19 +61,19 @@ export async function validateDiscountCode(code: string, subtotal: number): Prom
   return { valid: true, discountUsd: Math.round(discountUsd * 100) / 100, codeRow: row };
 }
 
-// Best-effort usage increment after a successful payment.
-export async function incrementUse(code: string): Promise<void> {
+// Counts one redemption after a successful payment, atomically: the limit
+// check and the increment are a single UPDATE inside claim_discount_use()
+// (migration 006), so two simultaneous checkouts cannot both take the last
+// use. Returns false when the code was already at its limit (or the call
+// failed) — the customer has paid the discounted price by then, so the caller
+// records the order anyway and flags it for review.
+export async function claimDiscountUse(code: string): Promise<boolean> {
   const normalized = String(code || '').trim().toUpperCase();
-  if (!normalized) return;
-  const { data } = await supabaseService
-    .from('discount_codes')
-    .select('id, use_count')
-    .eq('code', normalized)
-    .maybeSingle();
-  if (!data) return;
-  const { error } = await supabaseService
-    .from('discount_codes')
-    .update({ use_count: (Number(data.use_count) || 0) + 1 })
-    .eq('id', data.id);
-  if (error) console.error('[discounts] incrementUse failed:', error.message);
+  if (!normalized) return false;
+  const { data, error } = await supabaseService.rpc('claim_discount_use', { p_code: normalized });
+  if (error) {
+    console.error('[discounts] claim_discount_use failed:', error.message);
+    return false;
+  }
+  return data === true;
 }
