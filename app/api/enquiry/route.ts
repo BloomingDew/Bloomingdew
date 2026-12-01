@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit } from '../../../lib/rate-limit';
-import { sendCustomRequestEmails } from '../../../lib/email';
+import { sendCustomRequestEmails, sendEnquiryNotificationEmail, sendNewsletterSignupNotificationEmail } from '../../../lib/email';
 import { issueFormToken, checkFormToken } from '../../../lib/form-token';
 
 const supabase = createClient(
@@ -130,6 +130,27 @@ export async function POST(req: NextRequest) {
       });
     } catch (err) {
       console.error('[enquiry] custom request email failed:', err);
+    }
+  } else if (type === 'newsletter') {
+    // A short heads-up only: there is nothing to reply to.
+    try {
+      await sendNewsletterSignupNotificationEmail(email);
+    } catch (err) {
+      console.error('[enquiry] newsletter notification failed:', err);
+    }
+  } else if (type === 'contact') {
+    // Tell the studio a message is waiting.
+    try {
+      await sendEnquiryNotificationEmail({
+        firstName,
+        lastName: str(body.last_name, 100),
+        email,
+        phone: str(body.phone, 50),
+        subject: str(body.subject, 200),
+        message,
+      });
+    } catch (err) {
+      console.error('[enquiry] studio notification failed:', err);
     }
   }
 
