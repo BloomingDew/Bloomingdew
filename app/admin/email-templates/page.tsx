@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '../../../lib/supabase';
 import { getSession } from '../../../lib/supabase-admin';
 
 type Template = {
@@ -28,6 +27,9 @@ export default function EmailTemplatesPage() {
   const [creating, setCreating] = useState(false);
   const [newError, setNewError] = useState('');
   const [hasUnsaved, setHasUnsaved] = useState(false);
+  const [systemTemplates, setSystemTemplates] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
@@ -37,8 +39,16 @@ export default function EmailTemplatesPage() {
   }, []);
 
   const fetchTemplates = async () => {
-    const { data } = await supabase.from('email_templates').select('*').order('name');
-    setTemplates(data || []);
+    try {
+      const res = await fetch('/api/admin/email-templates');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not load templates.');
+      setTemplates(json.templates || []);
+      setSystemTemplates(json.systemTemplates || []);
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Could not load templates.');
+    }
     setLoading(false);
   };
 
@@ -65,15 +75,20 @@ export default function EmailTemplatesPage() {
     }
     setCreating(true);
     setNewError('');
-    const { error } = await supabase.from('email_templates').insert({
-      id: newTemplate.id.toLowerCase().replace(/\s+/g, '-'),
-      name: newTemplate.name,
-      subject: newTemplate.subject,
-      body: newTemplate.body,
-      variables: newTemplate.variables,
-    });
-    if (error) {
-      setNewError(error.message);
+    const res = await fetch('/api/admin/email-templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: newTemplate.id.toLowerCase().replace(/\s+/g, '-'),
+        name: newTemplate.name,
+        subject: newTemplate.subject,
+        body: newTemplate.body,
+        variables: newTemplate.variables,
+      }),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      const json = res ? await res.json().catch(() => ({})) : {};
+      setNewError(json.error || 'Could not create the template. Please try again.');
       setCreating(false);
       return;
     }
@@ -88,9 +103,18 @@ export default function EmailTemplatesPage() {
     if (!selected) return;
     const currentBody = bodyRef.current ? bodyRef.current.value : form.body;
     setSaving(true);
-    await supabase.from('email_templates')
-      .update({ subject: form.subject, body: currentBody, updated_at: new Date().toISOString() })
-      .eq('id', selected.id);
+    setSaveError('');
+    const res = await fetch('/api/admin/email-templates', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: selected.id, subject: form.subject, body: currentBody }),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      const json = res ? await res.json().catch(() => ({})) : {};
+      setSaveError(json.error || 'Could not save the template. Your changes are still here; please try again.');
+      setSaving(false);
+      return;
+    }
     setTemplates(prev => prev.map(t => t.id === selected.id ? { ...t, subject: form.subject, body: currentBody } : t));
     setSelected(prev => prev ? { ...prev, subject: form.subject, body: currentBody } : null);
     setSaving(false);
@@ -101,7 +125,16 @@ export default function EmailTemplatesPage() {
 
   const deleteTemplate = async (id: string) => {
     if (!window.confirm('Are you sure you want to delete this template? This cannot be undone.')) return;
-    await supabase.from('email_templates').delete().eq('id', id);
+    const res = await fetch('/api/admin/email-templates', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      const json = res ? await res.json().catch(() => ({})) : {};
+      window.alert(json.error || 'Could not delete the template.');
+      return;
+    }
     setTemplates(prev => prev.filter(t => t.id !== id));
     if (selected?.id === id) {
       setSelected(null);
@@ -133,6 +166,8 @@ export default function EmailTemplatesPage() {
 
         {loading ? (
           <p style={{ fontFamily: "'Jost', sans-serif", color: '#9A8F87' }}>Loading...</p>
+        ) : loadError ? (
+          <p role="alert" style={{ fontFamily: "'Jost', sans-serif", color: '#C0392B' }}>{loadError}</p>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'max(200px, 25%) 1fr', gap: '2rem', alignItems: 'start' }}>
 
@@ -154,7 +189,7 @@ export default function EmailTemplatesPage() {
                       {selected?.id === t.id && !showNewForm ? 'Editing' : 'Click to edit'}
                     </p>
                   </button>
-                  <button
+                  {!systemTemplates.includes(t.id) && <button
                     onClick={e => { e.stopPropagation(); deleteTemplate(t.id); }}
                     title="Delete template"
                     style={{
@@ -166,7 +201,7 @@ export default function EmailTemplatesPage() {
                     }}
                   >
                     Delete
-                  </button>
+                  </button>}
                 </div>
               ))}
 
@@ -361,6 +396,11 @@ export default function EmailTemplatesPage() {
                   />
                 </div>
 
+                {saveError && (
+                  <p role="alert" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B', marginBottom: '1rem' }}>
+                    {saveError}
+                  </p>
+                )}
                 {success && (
                   <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32', marginBottom: '1rem' }}>
                     {success}
