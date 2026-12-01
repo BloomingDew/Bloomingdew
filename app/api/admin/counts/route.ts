@@ -34,6 +34,7 @@ export async function GET() {
     { count: newOrders, error: orderError },
     paid,
     stock,
+    { count: abandoned7d, error: abandonedError },
   ] = await Promise.all([
     // Newsletter sign-ups are stored as enquiries but need no reply, so they
     // don't count as unread work.
@@ -52,6 +53,10 @@ export async function GET() {
         .select('id, product_id, size, quantity, colour_id, products!inner(name, made_to_order, has_colours, product_colours(id)), product_colours(name)')
         .lte('quantity', threshold).gte('quantity', 0)
         .order('id').range(from, to)),
+    // Checkouts started in the last 7 days and never completed (Today screen).
+    supabaseService.from('abandoned_checkouts').select('id', { count: 'exact', head: true })
+      .eq('status', 'started')
+      .gte('created_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()),
   ]);
 
   const error = enquiryError?.message || orderError?.message || paid.error;
@@ -59,6 +64,7 @@ export async function GET() {
   // A low-stock lookup failure shouldn't take the order/enquiry badges down
   // with it; report it alongside the other numbers instead.
   if (stock.error) console.error('[admin/counts] low-stock lookup failed:', stock.error);
+  if (abandonedError) console.error('[admin/counts] abandoned-checkout count failed:', abandonedError.message);
 
   const revenue = paid.data.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
 
@@ -94,5 +100,9 @@ export async function GET() {
     lowStock,
     lowStockError: stock.error ? 'Could not load low-stock sizes.' : null,
     lowStockThreshold: threshold,
+    // Added for the Today screen. null = that number could not be loaded.
+    soldOutSizes: stock.error ? null : lowStock.filter(i => i.quantity <= 0).length,
+    lowStockSizes: stock.error ? null : lowStock.filter(i => i.quantity > 0).length,
+    abandonedCheckouts7d: abandonedError ? null : abandoned7d ?? 0,
   });
 }

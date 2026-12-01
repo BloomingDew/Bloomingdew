@@ -1,369 +1,317 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getSession, supabaseAuth } from '../../lib/supabase-admin';
+import { getSession } from '../../lib/supabase-admin';
 import { formatAdminPrice } from '../../lib/adminCurrency';
-import { toast } from '../../components/Toast';
-
-type LowStockItem = { product_id: number; name: string; colour: string | null; size: string; quantity: number };
+import { useAdminCounts, type LowStockItem } from '../../components/admin/AdminShell';
+import { PageHeader, StatTile, Notice, SkeletonRows } from '../../components/admin/ui';
+import { orderStatusLabel } from '../../components/admin/StatusPill';
+import SlideOver from '../../components/admin/SlideOver';
+import Icon from '../../components/admin/icons';
 
 type Analytics = {
-  perDay: { date: string; revenue: number; orders: number }[];
   revenue30d: number;
   orders30d: number;
   prevRevenue30d: number;
   prevOrders30d: number;
   avgOrderValue: number;
-  bestSellers: { name: string; units: number }[];
 };
 
-export default function AdminDashboardPage() {
+type Activity = {
+  id: number;
+  admin_email: string | null;
+  action: string;
+  entity: string;
+  entity_id: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string;
+};
+
+const ACTIVITY_PREVIEW = 8;
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+const count = (n: number) => n.toLocaleString('en-US');
+
+// "Up 12% on the previous 30 days", in words and in colour.
+function compare(current: number, previous: number): { note: string; trend?: 'up' | 'down' } {
+  if (previous <= 0 && current <= 0) return { note: 'Same as the previous 30 days' };
+  if (previous <= 0) return { note: 'Nothing in the previous 30 days' };
+  const pct = Math.round(((current - previous) / previous) * 100);
+  if (pct === 0) return { note: 'Level with the previous 30 days' };
+  return pct > 0
+    ? { note: `Up ${count(pct)}% on the previous 30 days`, trend: 'up' }
+    : { note: `Down ${count(Math.abs(pct))}% on the previous 30 days`, trend: 'down' };
+}
+
+function describeActivity(a: Activity): string {
+  const who = a.admin_email ? a.admin_email.split('@')[0] : 'admin';
+  const details = a.details && typeof a.details === 'object' ? a.details : null;
+  const ref = a.entity_id ? ` #${String(a.entity_id).slice(0, 8)}` : '';
+  const status = details && 'status' in details ? ` → ${orderStatusLabel(String(details.status))}` : '';
+  const name = details && 'name' in details ? ` (${String(details.name)})` : '';
+  return `${who} · ${a.action} ${a.entity}${ref}${status}${name}`;
+}
+
+export default function AdminTodayPage() {
   const router = useRouter();
-  const [lowStock, setLowStock] = useState<LowStockItem[]>([]);
-  const [unreadEnquiries, setUnreadEnquiries] = useState(0);
-  // Paid orders waiting to be shipped ("New Order" on the Orders screen).
-  const [newOrders, setNewOrders] = useState(0);
-  // Paid + shipped + delivered, all time.
-  const [revenue, setRevenue] = useState<number | null>(null);
-  const [showLowStock, setShowLowStock] = useState(false);
-  const [countsError, setCountsError] = useState('');
+  const { counts, failed, refresh } = useAdminCounts();
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
-  const [activity, setActivity] = useState<{ id: number; admin_email: string | null; action: string; entity: string; entity_id: string | null; details: Record<string, unknown> | null; created_at: string }[]>([]);
-  const [showActivity, setShowActivity] = useState(false);
-  const [lowStockThreshold, setLowStockThreshold] = useState('3');
-  const [thresholdSaved, setThresholdSaved] = useState(false);
-
-  // Destination-based tax rates (percent per shipping country). Must mirror
-  // the checkout's country dropdown.
-  const TAX_COUNTRIES = ['Nigeria', 'United Kingdom', 'United States', 'Canada', 'Australia', 'France', 'Germany', 'Ghana', 'Other'];
-  const [taxRates, setTaxRates] = useState<Record<string, string>>({});
-  const [showTaxes, setShowTaxes] = useState(false);
-  const [taxSaved, setTaxSaved] = useState(false);
-  const [taxError, setTaxError] = useState('');
-
-  const saveTaxRates = async () => {
-    setTaxError('');
-    const clean: Record<string, number> = {};
-    for (const [country, value] of Object.entries(taxRates)) {
-      if (value === '' || value === null) continue;
-      const n = Number(value);
-      if (!Number.isFinite(n) || n < 0 || n > 50) {
-        setTaxError(`"${value}" isn't a valid percentage for ${country} (0–50).`);
-        return;
-      }
-      if (n > 0) clean[country] = n;
-    }
-    const res = await fetch('/api/admin/site-settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'tax_rates', value: JSON.stringify(clean) }),
-    });
-    if (!res.ok) {
-      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
-      setTaxError(error || 'Save failed.');
-      return;
-    }
-    setTaxSaved(true);
-    setTimeout(() => setTaxSaved(false), 2000);
-  };
+  const [analyticsFailed, setAnalyticsFailed] = useState(false);
+  const [activity, setActivity] = useState<Activity[] | null>(null);
+  const [showAllActivity, setShowAllActivity] = useState(false);
+  const [stockOpen, setStockOpen] = useState(false);
+  const [stockInstant, setStockInstant] = useState(false);
 
   useEffect(() => {
-    getSession().then((session) => {
+    getSession().then(session => {
       if (!session) { router.push('/admin/login'); return; }
-      fetchDashboard();
+      // Fresh numbers every time Today is opened.
+      refresh();
+      fetch('/api/admin/analytics')
+        .then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+        .then(setAnalytics)
+        .catch(() => setAnalyticsFailed(true));
+      fetch('/api/admin/activity')
+        .then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+        .then(({ activity: rows }) => setActivity(rows || []))
+        .catch(() => setActivity([]));
     });
-  }, []);
+  }, [router, refresh]);
 
-  const fetchDashboard = async () => {
-    try {
-      const res = await fetch('/api/admin/counts');
-      if (res.ok) {
-        const { unreadEnquiries, newOrders, revenue, lowStock, lowStockError, lowStockThreshold: threshold } = await res.json();
-        setLowStock(lowStock || []);
-        setUnreadEnquiries(unreadEnquiries || 0);
-        setNewOrders(newOrders || 0);
-        setRevenue(revenue ?? 0);
-        if (threshold !== undefined) setLowStockThreshold(String(threshold));
-        setCountsError(lowStockError || '');
-      } else {
-        // Say so rather than show zeros that look like real numbers.
-        setCountsError('Could not load the order, enquiry and revenue numbers. Reload the page to try again.');
-      }
-    } catch {
-      setCountsError('Could not load the order, enquiry and revenue numbers. Reload the page to try again.');
+  const lowStock: LowStockItem[] = useMemo(() => counts?.lowStock ?? [], [counts]);
+  const soldOut = counts?.soldOutSizes ?? lowStock.filter(i => i.quantity <= 0).length;
+  const runningLow = counts?.lowStockSizes ?? lowStock.filter(i => i.quantity > 0).length;
+  const stockTotal = soldOut + runningLow;
+
+  // Sold-out first, then by product, so the worst is at the top of the panel.
+  const stockByProduct = useMemo(() => {
+    const groups = new Map<number, { name: string; items: LowStockItem[] }>();
+    for (const item of lowStock) {
+      const g = groups.get(item.product_id) ?? { name: item.name, items: [] };
+      g.items.push(item);
+      groups.set(item.product_id, g);
     }
-    try {
-      const res = await fetch('/api/admin/analytics');
-      if (res.ok) setAnalytics(await res.json());
-    } catch {
-      // Analytics section simply doesn't render without data.
-    }
-    try {
-      const { data } = await supabaseAuth
-        .from('site_settings').select('value').eq('key', 'tax_rates').maybeSingle();
-      if (data?.value) {
-        const parsed = JSON.parse(data.value);
-        const asStrings: Record<string, string> = {};
-        for (const [country, rate] of Object.entries(parsed)) asStrings[country] = String(rate);
-        setTaxRates(asStrings);
-      }
-    } catch {
-      // Tax card just starts empty.
-    }
-    try {
-      const res = await fetch('/api/admin/activity');
-      if (res.ok) {
-        const { activity: rows } = await res.json();
-        setActivity(rows || []);
-      }
-    } catch {
-      // Activity card simply doesn't render without data.
-    }
+    return [...groups.entries()]
+      .map(([id, g]) => ({ id, ...g, soldOut: g.items.filter(i => i.quantity <= 0).length }))
+      .sort((a, b) => b.soldOut - a.soldOut || a.name.localeCompare(b.name));
+  }, [lowStock]);
+
+  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+  type Todo = {
+    key: string;
+    n: number | null;
+    title: string;
+    detail?: string;
+    clear: string;
+    action: React.ReactNode;
   };
 
-  const saveThreshold = async () => {
-    const res = await fetch('/api/admin/site-settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'low_stock_threshold', value: lowStockThreshold }),
-    });
-    if (!res.ok) {
-      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
-      toast(`Failed to save: ${error}`, 'error');
-      return;
-    }
-    setThresholdSaved(true);
-    setTimeout(() => setThresholdSaved(false), 2000);
-    fetchDashboard();
-  };
+  const todos: Todo[] = counts ? [
+    {
+      key: 'ship',
+      n: counts.newOrders,
+      title: `${plural(counts.newOrders, 'order', 'orders')} to ship`,
+      detail: 'Paid and waiting to be sent.',
+      clear: 'No orders waiting to ship.',
+      action: <Link href="/admin/orders?status=paid" className="adm-btn adm-btn--primary">Ship orders</Link>,
+    },
+    {
+      key: 'messages',
+      n: counts.unreadEnquiries,
+      title: `${plural(counts.unreadEnquiries, 'message', 'messages')} to answer`,
+      detail: 'Unread enquiries. Newsletter sign-ups are not counted.',
+      clear: 'No messages waiting for a reply.',
+      action: <Link href="/admin/enquiries" className="adm-btn adm-btn--primary">Read messages</Link>,
+    },
+    {
+      key: 'stock',
+      n: counts.lowStockError ? null : stockTotal,
+      title: `ready-to-wear ${plural(stockTotal, 'size', 'sizes')} sold out or low`,
+      detail: [
+        soldOut > 0 ? `${count(soldOut)} sold out` : '',
+        runningLow > 0 ? `${count(runningLow)} with ${count(counts.lowStockThreshold)} or fewer left` : '',
+      ].filter(Boolean).join(' · '),
+      clear: 'Ready-to-wear stock is healthy.',
+      action: (
+        <button
+          type="button"
+          className="adm-btn adm-btn--primary"
+          onClick={e => { setStockInstant(e.detail === 0); setStockOpen(true); }}
+        >
+          Review stock
+        </button>
+      ),
+    },
+    {
+      key: 'abandoned',
+      n: counts.abandonedCheckouts7d ?? null,
+      title: `${plural(counts.abandonedCheckouts7d ?? 0, 'checkout', 'checkouts')} abandoned in the last 7 days`,
+      detail: 'Shoppers who started paying and did not finish.',
+      clear: 'No abandoned checkouts in the last 7 days.',
+      action: <Link href="/admin/customers" className="adm-btn adm-btn--primary">See who</Link>,
+    },
+  ] : [];
+
+  const outstanding = todos.filter(t => (t.n ?? 0) > 0).length;
+  const unknown = todos.some(t => t.n === null);
+
+  const avgPrev = analytics && analytics.prevOrders30d > 0 ? analytics.prevRevenue30d / analytics.prevOrders30d : 0;
+  const shownActivity = activity ? (showAllActivity ? activity : activity.slice(0, ACTIVITY_PREVIEW)) : [];
 
   return (
-    <div>
-      <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '3rem 2rem' }}>
+    <div className="adm-page">
+      <PageHeader
+        title="Today"
+        subtitle={
+          !counts ? today
+            : outstanding === 0 && !unknown ? `${today}. All caught up.`
+            : `${today}. ${outstanding} ${plural(outstanding, 'thing needs', 'things need')} doing.`
+        }
+      />
 
-        <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '2rem' }}>
-          Dashboard
-        </h1>
+      {failed && (
+        <Notice
+          tone="error"
+          action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => refresh()}>Try again</button>}
+        >
+          Could not load the order, enquiry and stock numbers{counts ? ', so these may be out of date' : ''}.
+        </Notice>
+      )}
 
-        {countsError && (
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', marginBottom: '1rem' }}>{countsError}</p>
-        )}
-
-        {/* Needs attention + lifetime revenue */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
-          <Link href="/admin/orders" style={{ textDecoration: 'none', backgroundColor: newOrders > 0 ? '#FFFBEA' : '#FFFFFF', border: `1px solid ${newOrders > 0 ? '#F59E0B' : '#E8DDD3'}`, padding: '1.2rem 1.5rem', display: 'block' }}>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: newOrders > 0 ? '#92400E' : '#9A8F87', marginBottom: '0.4rem' }}>New Orders (to ship)</p>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: newOrders > 0 ? '#B45309' : '#2C2C2C' }}>{newOrders}</p>
-          </Link>
-          <Link href="/admin/enquiries" style={{ textDecoration: 'none', backgroundColor: unreadEnquiries > 0 ? '#FFFBEA' : '#FFFFFF', border: `1px solid ${unreadEnquiries > 0 ? '#F59E0B' : '#E8DDD3'}`, padding: '1.2rem 1.5rem', display: 'block' }}>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: unreadEnquiries > 0 ? '#92400E' : '#9A8F87', marginBottom: '0.4rem' }}>Unread Enquiries</p>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: unreadEnquiries > 0 ? '#B45309' : '#2C2C2C' }}>{unreadEnquiries}</p>
-          </Link>
-          <div style={{ backgroundColor: '#2C2C2C', padding: '1.2rem 1.5rem', border: '1px solid #2C2C2C' }}>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.4rem' }}>
-              Revenue (paid orders, all time)
-            </p>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: '#FAF7F4' }}>
-              {revenue === null ? '—' : formatAdminPrice(revenue)}
-            </p>
-          </div>
-        </div>
-
-        {/* Low stock alert — ready-to-wear only, collapsed until clicked */}
-        {lowStock.length > 0 && (
-          <div style={{ backgroundColor: '#FFF3E0', border: '1px solid #FFB74D', padding: '1rem 1.5rem', marginBottom: '2rem' }}>
-            <button
-              type="button"
-              onClick={() => setShowLowStock(v => !v)}
-              aria-expanded={showLowStock}
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', background: 'none', border: 'none', cursor: 'pointer', padding: 0, gap: '1rem', textAlign: 'left' }}
-            >
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', fontWeight: 500, color: '#E65100', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                <span aria-hidden="true">⚠️ </span>Low Stock Alert — {lowStock.length} size{lowStock.length !== 1 ? 's' : ''} running low
-              </span>
-              <span style={{ color: '#E65100', fontSize: '0.8rem' }}>{showLowStock ? '▲' : '▼'}</span>
-            </button>
-            {showLowStock && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.8rem' }}>
-                {lowStock.map(item => (
-                  <Link key={`${item.product_id}-${item.colour ?? ''}-${item.size}`} href={`/admin/products/${item.product_id}`} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#E65100', backgroundColor: '#FFE0B2', padding: '0.2rem 0.6rem', textDecoration: 'none' }}>
-                    {item.name}{item.colour ? ` · ${item.colour}` : ''} — {item.size}: {item.quantity} left
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Sales analytics */}
-        {analytics && (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '2rem', marginBottom: '2rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.3rem', fontWeight: 500, color: '#2C2C2C' }}>
-                Last 30 Days
-              </h2>
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9A8F87' }}>
-                vs. previous 30 days
-              </span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
-              {[
-                { label: 'Revenue', value: formatAdminPrice(analytics.revenue30d), delta: analytics.prevRevenue30d > 0 ? ((analytics.revenue30d - analytics.prevRevenue30d) / analytics.prevRevenue30d) * 100 : null },
-                { label: 'Orders', value: String(analytics.orders30d), delta: analytics.prevOrders30d > 0 ? ((analytics.orders30d - analytics.prevOrders30d) / analytics.prevOrders30d) * 100 : null },
-                { label: 'Avg Order Value', value: formatAdminPrice(analytics.avgOrderValue), delta: null },
-              ].map(({ label, value, delta }) => (
-                <div key={label} style={{ border: '1px solid #F0EAE3', padding: '1.2rem' }}>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', marginBottom: '0.4rem' }}>{label}</p>
-                  <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>{value}</p>
-                  {delta !== null && (
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: delta >= 0 ? '#2E7D32' : '#C0392B', marginTop: '0.2rem' }}>
-                      {delta >= 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(0)}%
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* Revenue-per-day bar chart */}
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: '90px', marginBottom: '0.5rem' }}>
-              {(() => {
-                const max = Math.max(...analytics.perDay.map(d => d.revenue), 1);
-                return analytics.perDay.map(d => (
-                  <div key={d.date} title={`${d.date}: ${formatAdminPrice(d.revenue)} (${d.orders} order${d.orders !== 1 ? 's' : ''})`}
-                    style={{
-                      flex: 1, minWidth: 0,
-                      height: `${Math.max(2, (d.revenue / max) * 100)}%`,
-                      backgroundColor: d.revenue > 0 ? '#C9A882' : '#F0EAE3',
-                    }} />
-                ));
-              })()}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', color: '#9A8F87', marginBottom: '1.5rem' }}>
-              <span>{analytics.perDay[0]?.date}</span>
-              <span>{analytics.perDay[analytics.perDay.length - 1]?.date}</span>
-            </div>
-
-            {/* Best sellers */}
-            {analytics.bestSellers.length > 0 && (
-              <div>
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.75rem' }}>
-                  Best Sellers (units, last 60 days)
-                </p>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                  {analytics.bestSellers.map((b, i) => (
-                    <div key={b.name} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87', width: '16px' }}>{i + 1}.</span>
-                      <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C', flex: 1 }}>{b.name}</span>
-                      <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#9A8F87' }}>{b.units} sold</span>
+      {(counts || !failed) && <section className="adm-section" aria-label="To do">
+        <div className="adm-card">
+          {!counts ? (
+            <SkeletonRows rows={4} />
+          ) : (
+            <ul className="adm-todo">
+              {todos.map(t => {
+                const clear = t.n === 0;
+                return (
+                  <li key={t.key} className="adm-todo-item" data-clear={clear}>
+                    {t.n === null ? (
+                      <span className="adm-todo-count" aria-hidden="true">–</span>
+                    ) : clear ? (
+                      <span className="adm-todo-done"><Icon name="check" /></span>
+                    ) : (
+                      <span className="adm-todo-count">{count(t.n)}</span>
+                    )}
+                    <div className="adm-todo-text">
+                      {t.n === null ? (
+                        <p className="adm-todo-title">Could not check {t.key === 'stock' ? 'stock levels' : 'abandoned checkouts'} just now.</p>
+                      ) : clear ? (
+                        <p className="adm-todo-title">{t.clear}</p>
+                      ) : (
+                        <>
+                          <p className="adm-todo-title">{t.title}</p>
+                          {t.detail && <p className="adm-todo-detail">{t.detail}</p>}
+                        </>
+                      )}
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Low-stock threshold setting */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
-          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>
-            Alert me when a size has
-          </span>
-          <input
-            type="number" min={0} max={1000}
-            value={lowStockThreshold}
-            onChange={e => setLowStockThreshold(e.target.value)}
-            style={{ width: '64px', padding: '0.35rem 0.5rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', outline: 'none', textAlign: 'center' }}
-          />
-          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>or fewer left</span>
-          <button onClick={saveThreshold} style={{ padding: '0.4rem 1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer' }}>
-            Save
-          </button>
-          {thresholdSaved && <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2E7D32' }}>Saved!</span>}
-        </div>
-
-        {/* Tax rates */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '1.5rem 2rem', marginBottom: '2rem' }}>
-          <button onClick={() => setShowTaxes(!showTaxes)} style={{
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%',
-            background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-          }}>
-            <span style={{ display: 'flex', alignItems: 'baseline', gap: '1rem' }}>
-              <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.1rem', fontWeight: 500, color: '#2C2C2C' }}>
-                Tax Rates
-              </h2>
-              {taxSaved && <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#2E7D32' }}>Saved!</span>}
-            </span>
-            <span style={{ color: '#9A8F87', fontSize: '0.8rem' }}>{showTaxes ? '▲' : '▼'}</span>
-          </button>
-          {showTaxes && (
-            <div style={{ marginTop: '1.2rem' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', fontWeight: 300, color: '#9A8F87', marginBottom: '1.2rem', lineHeight: 1.7 }}>
-                Charged at checkout based on the customer&apos;s shipping country, on top of the
-                (discounted) subtotal. Leave a country empty or 0 to charge no tax there.
-              </p>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.8rem', marginBottom: '1.2rem' }}>
-                {TAX_COUNTRIES.map(country => (
-                  <div key={country} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', flex: 1 }}>{country}</span>
-                    <input
-                      type="number" min={0} max={50} step={0.5}
-                      value={taxRates[country] ?? ''}
-                      onChange={e => setTaxRates(prev => ({ ...prev, [country]: e.target.value }))}
-                      placeholder="0"
-                      style={{ width: '72px', padding: '0.35rem 0.5rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', outline: 'none', textAlign: 'right' }}
-                    />
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#9A8F87' }}>%</span>
-                  </div>
-                ))}
-              </div>
-              {taxError && (
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#C62828', marginBottom: '0.8rem' }}>{taxError}</p>
-              )}
-              <button onClick={saveTaxRates} style={{
-                padding: '0.5rem 1.5rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-              }}>
-                Save Tax Rates
-              </button>
-            </div>
+                    {!clear && t.n !== null && t.action}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
+      </section>}
 
-        {/* Recent admin activity */}
-        {activity.length > 0 && (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '1.5rem 2rem', marginBottom: '2rem' }}>
-            <button onClick={() => setShowActivity(!showActivity)} style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%',
-              background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-            }}>
-              <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.1rem', fontWeight: 500, color: '#2C2C2C' }}>
-                Recent Activity
-              </h2>
-              <span style={{ color: '#9A8F87', fontSize: '0.8rem' }}>{showActivity ? '▲' : '▼'}</span>
-            </button>
-            {showActivity && (
-              <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                {activity.map(a => (
-                  <div key={a.id} style={{ display: 'flex', gap: '0.75rem', alignItems: 'baseline', padding: '0.4rem 0', borderBottom: '1px solid #F5F5F5', flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', minWidth: '120px' }}>
-                      {new Date(a.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', flex: 1 }}>
-                      {a.admin_email ? a.admin_email.split('@')[0] : 'admin'} · {a.action} {a.entity}
-                      {a.entity_id ? ` #${String(a.entity_id).slice(0, 8)}` : ''}
-                      {a.details && typeof a.details === 'object' && 'status' in a.details ? ` → ${a.details.status}` : ''}
-                      {a.details && typeof a.details === 'object' && 'name' in a.details ? ` (${a.details.name})` : ''}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+      <section className="adm-section" aria-labelledby="today-numbers">
+        <h2 id="today-numbers" className="adm-section-title">Last 30 days</h2>
+        {analyticsFailed ? (
+          <Notice>Could not load the sales numbers. Reload the page to try again.</Notice>
+        ) : (
+          <div className="adm-stats">
+            <StatTile
+              label="Revenue"
+              value={analytics ? formatAdminPrice(analytics.revenue30d) : '–'}
+              {...(analytics ? compare(analytics.revenue30d, analytics.prevRevenue30d) : {})}
+            />
+            <StatTile
+              label="Orders"
+              value={analytics ? count(analytics.orders30d) : '–'}
+              {...(analytics ? compare(analytics.orders30d, analytics.prevOrders30d) : {})}
+            />
+            <StatTile
+              label="Average order"
+              value={analytics ? formatAdminPrice(analytics.avgOrderValue) : '–'}
+              {...(analytics ? compare(analytics.avgOrderValue, avgPrev) : {})}
+            />
+            <StatTile
+              label="Revenue, all time"
+              value={counts ? formatAdminPrice(counts.revenue) : '–'}
+              note="Paid, shipped and delivered orders"
+            />
           </div>
         )}
-      </div>
+      </section>
+
+      <section className="adm-section" aria-labelledby="today-activity">
+        <h2 id="today-activity" className="adm-section-title">Recent activity</h2>
+        <div className="adm-card adm-card--pad" style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem' }}>
+          {activity === null ? (
+            <SkeletonRows rows={3} />
+          ) : activity.length === 0 ? (
+            <p className="adm-help" style={{ padding: '0.75rem 0' }}>Nothing has been changed in the admin yet.</p>
+          ) : (
+            <ul className="adm-list adm-list--stack">
+              {shownActivity.map(a => (
+                <li key={a.id}>
+                  <span className="adm-list-time">
+                    {new Date(a.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                  <span className="adm-list-body">{describeActivity(a)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {activity && activity.length > ACTIVITY_PREVIEW && (
+          <button
+            type="button"
+            className="adm-btn adm-btn--quiet"
+            style={{ marginTop: '0.5rem' }}
+            aria-expanded={showAllActivity}
+            onClick={() => setShowAllActivity(v => !v)}
+          >
+            {showAllActivity ? 'Show fewer' : `Show all ${activity.length}`}
+          </button>
+        )}
+      </section>
+
+      <SlideOver
+        title="Ready-to-wear stock"
+        open={stockOpen}
+        instant={stockInstant}
+        onClose={viaKeyboard => { setStockInstant(viaKeyboard); setStockOpen(false); }}
+      >
+        <p className="adm-help" style={{ marginBottom: '1rem' }}>
+          Sizes that are sold out, or have {count(counts?.lowStockThreshold ?? 0)} or fewer left. Made-to-order pieces
+          are not listed. Open a product to update its stock. You can change the alert level
+          in <Link href="/admin/settings" className="adm-link">Settings</Link>.
+        </p>
+        {stockByProduct.map(group => (
+          <div key={group.id} className="adm-panel-section">
+            <div className="adm-panel-section-head">
+              <p className="adm-item-name">{group.name}</p>
+              <Link href={`/admin/products/${group.id}`} className="adm-btn adm-btn--secondary">Open</Link>
+            </div>
+            <ul className="adm-items">
+              {group.items.map(item => (
+                <li key={`${item.colour ?? ''}-${item.size}`}>
+                  <span className="adm-wrap">{item.colour ? `${item.colour}, ` : ''}size {item.size}</span>
+                  <span style={{ color: item.quantity <= 0 ? 'var(--adm-red)' : undefined, fontWeight: item.quantity <= 0 ? 500 : 400 }}>
+                    {item.quantity <= 0 ? 'Sold out' : `${count(item.quantity)} left`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </SlideOver>
     </div>
   );
 }
