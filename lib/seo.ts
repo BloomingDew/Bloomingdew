@@ -74,3 +74,27 @@ export function pageMetadata(opts: {
     },
   };
 }
+
+/**
+ * Metadata for private or per-visitor pages (account, wishlist). `follow`
+ * stays on so link equity still flows to the public pages they link to.
+ */
+export const NOINDEX: Metadata['robots'] = {
+  index: false,
+  follow: true,
+  googleBot: { index: false, follow: true },
+};
+
+/**
+ * A share-preview sized version of a product photo.
+ *
+ * The originals in storage average 2 MB (the largest is over 19 MB), and
+ * og:image pointed straight at them: crawlers either timed out or skipped the
+ * preview. Supabase's transform endpoint returns the whole photo at 1200px
+ * wide, typically well under 200 KB. Non-Supabase URLs pass through untouched.
+ */
+export function ogImageUrl(src: string): string {
+  if (!src.includes('/storage/v1/object/public/')) return src;
+  const base = src.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/');
+  return `${base}?width=1200&quality=80&resize=contain`;
+}
