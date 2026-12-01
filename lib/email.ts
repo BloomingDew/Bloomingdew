@@ -433,7 +433,7 @@ export async function sendCustomRequestEmails(payload: CustomRequestPayload): Pr
       '{{occasion}}': payload.occasion || 'your occasion',
       '{{emailEyebrow}}': 'Request received',
       '{{emailHeading}}': 'We have your custom request.',
-      '{{emailPreheader}}': 'Our team will be in touch within 48 hours to talk through your piece.',
+      '{{emailPreheader}}': 'Our team will be in touch to talk through your piece.',
     },
     {},
   );

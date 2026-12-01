@@ -17,7 +17,7 @@ const steps = [
   {
     number: '02',
     title: 'We connect',
-    body: "Within 48 hours we'll be in touch to discuss your vision in detail, talk through options and agree on a direction.",
+    body: "We'll be in touch to discuss your vision in detail, talk through options and agree on a direction.",
   },
   {
     number: '03',
@@ -368,7 +368,7 @@ export default function CustomPage() {
           {sent ? (
             <div role="status" style={{ padding: '2rem', backgroundColor: 'rgba(250,247,244,0.1)', border: '1px solid #9A8F8740', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#FAF7F4', marginBottom: '0.5rem' }}>Enquiry received.</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>{"We'll be in touch within 48 hours."}</p>
+              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>{"We'll be in touch."}</p>
             </div>
           ) : (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
@@ -478,7 +478,7 @@ export default function CustomPage() {
             <div role="status" style={{ padding: '2rem', backgroundColor: 'rgba(250,247,244,0.1)', border: '1px solid #9A8F8740', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#FAF7F4', marginBottom: '0.5rem' }}>Request received.</p>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>
-                {"We'll confirm your size, price and timeline within 48 hours."}
+                {"We'll be in touch to confirm your size, price and timeline."}
               </p>
             </div>
           ) : (
