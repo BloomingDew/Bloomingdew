@@ -7,16 +7,56 @@ import Image from 'next/image';
 import { useCart } from '../../context/CartContext';
 import { useUser } from '../../context/UserContext';
 import { useCurrency } from '../../context/CurrencyContext';
-import { formatMoney, convertFromUsd } from '../../lib/currency';
+import { formatMoney, convertFromUsd, lineTotalLocal, subtotalLocal } from '../../lib/currency';
+import { getSessionId } from '../../lib/session';
 import { supabase } from '../../lib/supabase';
 import SquarePaymentForm from '../../components/SquarePaymentForm';
 import PhoneInput from '../../components/PhoneInput';
 import { trackTikTok, toContents } from '../../lib/tiktok';
 
+// The server's quote for the current bag (see /api/cart/price). This — not
+// arithmetic on prices saved in the browser — is what the summary shows and
+// what the payment routes charge.
+type Quote = {
+  lines: { id: number; size: string; colourId: string | null; name: string; unitPrice: number }[];
+  subtotal: number;
+  discountCode: string | null;
+  discountUsd: number;
+  taxRate: number;
+  taxUsd: number;
+  totalUsd: number;
+  ngn: { amount: number; amountKobo: number } | null;
+};
+
+// Paystack sends the customer back with a reason code. Each maps to a fixed
+// message that says only what we actually know — in particular, "you have not
+// been charged" appears only where that is certain.
+function paystackReturnMessage(reason: string | null, reference: string | null): string {
+  const ref = reference ? ` Reference: ${reference}.` : '';
+  switch (reason) {
+    case 'declined':
+      return 'Your Paystack payment was declined. You have not been charged — please try again or use another method.';
+    case 'abandoned':
+      return 'Your Paystack payment was not completed. You have not been charged — please try again.';
+    case 'not-found':
+    case 'missing-reference':
+      return 'We could not find that Paystack payment, so no order was placed. Please try again.';
+    case 'reversed':
+      return `Your Paystack payment was reversed, so no order was placed. Any amount taken is being returned by your bank.${ref}`;
+    case 'processing':
+      return `Your payment is still being processed by Paystack. Please do not pay again — as soon as it completes we will confirm your order by email.${ref}`;
+    case 'not-configured':
+      return 'Paystack is not available right now. Please pay by card instead.';
+    case 'verify-unavailable':
+    default:
+      return `We could not confirm your payment with Paystack just now. Please do not pay again yet — if you were charged, your order will be confirmed by email. If you hear nothing within an hour, contact info@bloomingdew.com.${ref}`;
+  }
+}
+
 export default function CheckoutPage() {
-  const { items, totalPriceUsd, clearCart } = useCart();
+  const { items, totalPriceUsd, clearCart, syncPrices } = useCart();
   const { user, profile } = useUser();
-  const { format, currency, rates } = useCurrency();
+  const { currency, rates } = useCurrency();
   const router = useRouter();
   const [step, setStep] = useState<'shipping' | 'payment'>('shipping');
   const [loading, setLoading] = useState(false);
@@ -126,13 +166,16 @@ export default function CheckoutPage() {
       .catch(() => {});
   }, []);
 
-  // Returning from a failed/cancelled Paystack redirect.
+  // Returning from a Paystack redirect that did not end in an order.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('payment') === 'failed') {
+      // The reference comes from the URL, so show it only if it looks like one.
+      const rawRef = params.get('reference') || '';
+      const reference = /^[A-Za-z0-9_.=-]{4,64}$/.test(rawRef) ? rawRef : null;
       setStep('payment');
       setPaymentMethod('paystack');
-      setPaymentError('Your Paystack payment was not completed. You have not been charged — please try again.');
+      setPaymentError(paystackReturnMessage(params.get('reason'), reference));
       window.history.replaceState(null, '', '/checkout');
     }
   }, []);
@@ -176,11 +219,90 @@ export default function CheckoutPage() {
     setDiscountError('');
   };
 
+  // ── Server quote ──────────────────────────────────────────────────────────
+  // Re-fetched whenever the bag, the discount code or the destination changes,
+  // so: prices saved in the browser when an item was added are refreshed, a
+  // percentage discount follows the bag instead of staying frozen at the
+  // amount from when it was applied, and tax follows the country.
+  const [quote, setQuote] = useState<{ key: string; data: Quote } | null>(null);
+  const [priceNotice, setPriceNotice] = useState('');
+  const cartKey = JSON.stringify([
+    items.map(i => [i.id, i.size, i.colourId ?? null, i.quantity]),
+    appliedDiscount?.code ?? null,
+    shipping.country,
+  ]);
+  // syncPrices is a new function each render; hold the latest in a ref so the
+  // quote effect below depends only on what actually changes the quote.
+  const syncPricesRef = useRef(syncPrices);
+  useEffect(() => { syncPricesRef.current = syncPrices; });
+
+  const acceptQuote = (key: string, data: Quote) => {
+    setQuote({ key, data });
+    if (syncPricesRef.current(data.lines)) {
+      setPriceNotice('Some prices in your bag have changed since you added them. The totals shown are up to date.');
+    }
+  };
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    let cancelled = false;
+    // Small delay so a burst of changes (typing a country, +/- in the bag)
+    // makes one request.
+    const timer = setTimeout(() => {
+      fetch('/api/cart/price', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: items.map(i => ({ id: i.id, size: i.size, quantity: i.quantity, colourId: i.colourId ?? null })),
+          discountCode: appliedDiscount?.code ?? null,
+          country: shipping.country,
+        }),
+      })
+        .then(async r => ({ ok: r.ok, data: await r.json().catch(() => null) }))
+        .then(({ ok, data }) => {
+          if (cancelled || !ok || !data) return;
+          if (data.discountError) {
+            // The code stopped validating (expired, used up, bag now below its
+            // minimum). Drop it and say so — the effect re-runs without it.
+            setAppliedDiscount(null);
+            setDiscountError(`${data.discountError} The code has been removed from your order.`);
+            return;
+          }
+          acceptQuote(cartKey, data as Quote);
+        })
+        .catch(() => {
+          // Display falls back to the local figures; the payment routes
+          // re-price regardless and refuse to charge a total that differs.
+        });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartKey]);
+
+  // Only trust a quote computed for exactly the bag on screen.
+  const liveQuote = quote && quote.key === cartKey ? quote.data : null;
+
   // Square: payment + order saved in one API call, returns orderId directly
   const handleSquareSuccess = (orderId: string) => {
     setRedirecting(true);
     clearCart();
     router.push(`/order-confirmation?ref=${encodeURIComponent(orderId)}`);
+  };
+
+  // Square took the payment but the order is not recorded yet. The money has
+  // moved, so the bag is cleared; the confirmation page shows the honest
+  // "payment received, confirming your order" state with this reference.
+  const handleSquarePending = (reference: string) => {
+    setRedirecting(true);
+    clearCart();
+    router.push(`/order-confirmation?ref=${encodeURIComponent(reference)}`);
+  };
+
+  // A payment route found the total on screen was stale and sent fresh totals.
+  const handleReprice = (fresh: unknown) => {
+    if (fresh && typeof fresh === 'object' && Array.isArray((fresh as Quote).lines)) {
+      acceptQuote(cartKey, fresh as Quote);
+    }
   };
 
   // Paystack: initialize server-side (re-priced + converted to NGN), then send
@@ -197,12 +319,18 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           items: items.map(i => ({ id: i.id, size: i.size, quantity: i.quantity, colourId: i.colourId ?? null })),
           shipping,
-          userId: user?.id ?? null,
           discountCode: appliedDiscount?.code ?? null,
+          sessionId: getSessionId(),
+          // The Naira figure on the button. The server refuses to start a
+          // payment for any other amount and sends back the fresh total.
+          expectedAmountKobo: liveQuote?.ngn?.amountKobo ?? null,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.authorizationUrl) {
+        if (data.code === 'price_changed') handleReprice(data.quote);
+        if (data.code === 'invalid_discount') setAppliedDiscount(null);
+        // Nothing has been charged at this point — Paystack was never opened.
         setPaymentError(data.error || 'Could not start the Paystack payment. Please try again.');
         setPaystackLoading(false);
         return;
@@ -215,16 +343,46 @@ export default function CheckoutPage() {
     }
   };
 
-  // orderTotal is in USD (base). Charging stays USD until local-currency
-  // payment routing (Paystack/Stripe presentment) lands in a later PR.
-  const discountUsd = appliedDiscount ? Math.min(appliedDiscount.amountUsd, totalPriceUsd) : 0;
-  const taxUsd = Math.round(Math.max(0, totalPriceUsd - discountUsd) * taxRate) / 100;
-  const orderTotal = Math.max(0, totalPriceUsd - discountUsd) + taxUsd;
+  // All amounts are USD (base). The server quote is authoritative; the local
+  // arithmetic is only a stand-in for the moment before it arrives.
+  const subtotalUsd = liveQuote ? liveQuote.subtotal : totalPriceUsd;
+  const discountUsd = liveQuote
+    ? liveQuote.discountUsd
+    : appliedDiscount ? Math.min(appliedDiscount.amountUsd, totalPriceUsd) : 0;
+  const shownTaxRate = liveQuote ? liveQuote.taxRate : taxRate;
+  const taxUsd = liveQuote
+    ? liveQuote.taxUsd
+    : Math.round(Math.max(0, totalPriceUsd - discountUsd) * taxRate) / 100;
+  const orderTotal = liveQuote
+    ? liveQuote.totalUsd
+    : Math.round((Math.max(0, totalPriceUsd - discountUsd) + taxUsd) * 100) / 100;
 
-  // Naira preview for the Paystack option — same rate the server charges at.
-  const ngnTotal = rates.NGN
-    ? formatMoney(convertFromUsd(orderTotal, rates.NGN, 'NGN'), 'NGN')
-    : null;
+  // Exact Naira charge for the Paystack option, straight from the server
+  // (falls back to the cached display rate until the quote arrives).
+  const ngnTotal = liveQuote?.ngn
+    ? formatMoney(liveQuote.ngn.amount, 'NGN')
+    : rates.NGN
+      ? formatMoney(convertFromUsd(orderTotal, rates.NGN, 'NGN'), 'NGN')
+      : null;
+  const payingInNaira = paymentMethod === 'paystack' && paystackAvailable && !!ngnTotal;
+
+  // Summary in the visitor's currency. Each line is the displayed unit price
+  // (converted and rounded once) times its quantity, and the subtotal is the
+  // sum of those lines — so the column adds up. Converting the USD subtotal in
+  // one go rounds differently and used to disagree with the lines above it.
+  // With no rate for the chosen currency, everything shows in USD.
+  const displayRate = rates[currency];
+  const displayCurrency = displayRate ? currency : 'USD';
+  const rate = displayRate || 1;
+  const isUsd = displayCurrency === 'USD';
+  const lineLocal = (unitUsd: number, quantity: number) =>
+    formatMoney(lineTotalLocal(unitUsd, quantity, rate, displayCurrency), displayCurrency);
+  const subtotalShown = isUsd ? subtotalUsd : subtotalLocal(items, rate, displayCurrency);
+  const discountShown = convertFromUsd(discountUsd, rate, displayCurrency);
+  const taxShown = convertFromUsd(taxUsd, rate, displayCurrency);
+  // USD: the server's total, exactly as charged. Other currencies: the sum of
+  // the rows above (indicative — the note under the total states the charge).
+  const totalShown = isUsd ? orderTotal : Math.max(0, subtotalShown - discountShown) + taxShown;
 
   if (items.length === 0 && !loading && !redirecting) {
     return (
@@ -435,11 +593,14 @@ export default function CheckoutPage() {
                         amount={orderTotal}
                         items={items.map(i => ({ id: i.id, name: i.name, size: i.size, quantity: i.quantity, price: i.priceUsd, colourId: i.colourId ?? null }))}
                         shipping={shipping}
-                        userId={user?.id ?? null}
                         discountCode={appliedDiscount?.code ?? null}
+                        sessionId={getSessionId()}
                         loading={loading}
                         setLoading={setLoading}
                         onSuccess={handleSquareSuccess}
+                        onPendingConfirmation={handleSquarePending}
+                        onReprice={handleReprice}
+                        onDiscountRejected={() => setAppliedDiscount(null)}
                         onError={(msg) => setPaymentError(msg)}
                       />
                     </div>
@@ -554,7 +715,7 @@ export default function CheckoutPage() {
                   <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 400, color: '#2C2C2C', marginBottom: '0.2rem' }}>{item.name}</p>
                   <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{item.colourName ? `${item.colourName} · ` : ''}Size: {item.size}</p>
                 </div>
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{format(item.priceUsd * item.quantity)}</span>
+                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{lineLocal(item.priceUsd, item.quantity)}</span>
               </div>
             ))}
           </div>
@@ -607,15 +768,21 @@ export default function CheckoutPage() {
             )}
           </div>
 
+          {priceNotice && (
+            <p role="status" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#8A5A00', backgroundColor: '#FFF8F0', border: '1px solid #C9A882', padding: '0.6rem 0.8rem', marginBottom: '1.2rem', lineHeight: 1.6 }}>
+              {priceNotice}
+            </p>
+          )}
+
           <div style={{ borderTop: '1px solid #E8DDD3', paddingTop: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={summaryLabel}>Subtotal</span>
-              <span style={summaryValue}>{format(totalPriceUsd)}</span>
+              <span style={summaryValue}>{formatMoney(subtotalShown, displayCurrency)}</span>
             </div>
             {appliedDiscount && (
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ ...summaryLabel, color: '#2E7D32' }}>Code {appliedDiscount.code}</span>
-                <span style={{ ...summaryValue, color: '#2E7D32' }}>− {format(discountUsd)}</span>
+                <span style={{ ...summaryValue, color: '#2E7D32' }}>− {formatMoney(discountShown, displayCurrency)}</span>
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -627,17 +794,27 @@ export default function CheckoutPage() {
             </div>
             {taxUsd > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={summaryLabel}>Tax ({taxRate}%)</span>
-                <span style={summaryValue}>{format(taxUsd)}</span>
+                <span style={summaryLabel}>Tax ({shownTaxRate}%)</span>
+                <span style={summaryValue}>{formatMoney(taxShown, displayCurrency)}</span>
               </div>
             )}
             <div style={{ borderTop: '1px solid #E8DDD3', paddingTop: '0.75rem', display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500, color: '#2C2C2C' }}>Total</span>
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', fontWeight: 500, color: '#2C2C2C' }}>{format(orderTotal)}</span>
+              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', fontWeight: 500, color: '#2C2C2C' }}>
+                {/* Paying by Paystack: show the exact Naira amount that will be charged. */}
+                {payingInNaira ? ngnTotal : formatMoney(totalShown, displayCurrency)}
+              </span>
             </div>
-            {currency !== 'USD' && (
+            {/* Which currency actually leaves the customer's account depends on
+                the payment method, so the note follows the selection: Paystack
+                charges Naira, the card form charges USD. */}
+            {payingInNaira ? (
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.25rem' }}>
-                Charged in USD ({formatMoney(orderTotal, 'USD')}). Local-currency charging is coming soon.
+                Charged in Naira by Paystack ({ngnTotal}).
+              </p>
+            ) : !isUsd && (
+              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', fontWeight: 300, color: '#9A8F87', marginTop: '0.25rem' }}>
+                Card payments are charged in USD ({formatMoney(orderTotal, 'USD')}). Amounts in {displayCurrency} are approximate.
               </p>
             )}
           </div>

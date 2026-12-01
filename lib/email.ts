@@ -1,5 +1,6 @@
 import { Resend } from 'resend';
 import { createClient } from '@supabase/supabase-js';
+import { formatMoney } from './currency';
 
 export function getResend() {
   if (!process.env.RESEND_API_KEY) throw new Error('RESEND_API_KEY not set');
@@ -7,6 +8,21 @@ export function getResend() {
 }
 
 export const FROM_EMAIL = 'Bloomingdew <orders@bloomingdew.com>';
+
+// Resend does NOT throw when a send is rejected (bad domain, invalid address,
+// rate limit…) — it resolves with `{ data: null, error }`. Every send goes
+// through here so a rejected email is logged instead of passing as sent.
+// Returns true only when Resend accepted the message.
+type OutgoingEmail = { from: string; to: string | string[]; subject: string; html: string; replyTo?: string };
+
+async function deliver(label: string, message: OutgoingEmail): Promise<boolean> {
+  const { error } = await getResend().emails.send(message);
+  if (error) {
+    console.error(`[email] ${label} rejected by Resend:`, error.name, error.message);
+    return false;
+  }
+  return true;
+}
 
 // Server-side supabase client using service role
 function getSupabase() {
@@ -143,25 +159,56 @@ export function renderOrderSummary(
   items: OrderEmailItem[],
   orderTotal: string,
   shippingAddress: string,
+  extras: OrderSummaryExtras = {},
 ): string {
   const rows = items.map(i => `
     <tr>
       <td style="padding:14px 0;border-bottom:1px solid ${BRAND.border};font-family:${SANS};">
         <span style="display:block;font-size:14px;color:${BRAND.ink};">${escapeHtml(i.name)}</span>
-        <span style="display:block;padding-top:4px;font-size:12px;color:${BRAND.muted};">Size ${escapeHtml(i.size)} &middot; Qty ${i.quantity}</span>
+        <span style="display:block;padding-top:4px;font-size:12px;color:${BRAND.muted};">${i.colour ? `${escapeHtml(i.colour)} &middot; ` : ''}Size ${escapeHtml(i.size)} &middot; Qty ${i.quantity}</span>
       </td>
       <td align="right" valign="top" style="padding:14px 0;border-bottom:1px solid ${BRAND.border};font-family:${SANS};font-size:14px;color:${BRAND.ink};white-space:nowrap;">${escapeHtml(i.price)}</td>
     </tr>`).join('');
+
+  // Subtotal / discount / tax, shown only when they add information — an
+  // order with neither a code nor tax keeps the simple lines-then-total card.
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  const breakdown: Array<[string, string]> = [];
+  const hasDiscount = !!extras.discountUsd && extras.discountUsd > 0;
+  const hasTax = !!extras.taxUsd && extras.taxUsd > 0;
+  if ((hasDiscount || hasTax) && typeof extras.subtotal === 'number') {
+    breakdown.push(['Subtotal', usd(extras.subtotal)]);
+  }
+  if (hasDiscount) {
+    breakdown.push([extras.discountCode ? `Discount (${extras.discountCode})` : 'Discount', `− ${usd(extras.discountUsd!)}`]);
+  }
+  if (hasTax) breakdown.push(['Tax', usd(extras.taxUsd!)]);
+  const breakdownRows = breakdown.map(([label, value]) => `
+    <tr>
+      <td style="padding:10px 0 0;font-family:${SANS};font-size:12px;color:${BRAND.muted};">${escapeHtml(label)}</td>
+      <td align="right" style="padding:10px 0 0;font-family:${SANS};font-size:13px;color:${BRAND.ink};white-space:nowrap;">${escapeHtml(value)}</td>
+    </tr>`).join('');
+
+  // Naira (or any non-USD) payments: say what the card/bank was really charged.
+  const chargedRow = extras.chargedCurrency && extras.chargedCurrency.toUpperCase() !== 'USD' && typeof extras.chargedAmount === 'number'
+    ? `
+    <tr>
+      <td style="padding:8px 0 0;font-family:${SANS};font-size:12px;color:${BRAND.muted};">Charged</td>
+      <td align="right" style="padding:8px 0 0;font-family:${SANS};font-size:13px;color:${BRAND.ink};white-space:nowrap;">${escapeHtml(formatMoney(extras.chargedAmount, extras.chargedCurrency))}</td>
+    </tr>`
+    : '';
 
   return `
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:20px 0 28px;">
     <tr><td style="padding-bottom:6px;font-family:${SANS};font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:${BRAND.muted};border-bottom:1px solid ${BRAND.ink};padding-bottom:10px;">Your order</td>
         <td style="border-bottom:1px solid ${BRAND.ink};"></td></tr>
     ${rows}
+    ${breakdownRows}
     <tr>
       <td style="padding:18px 0 0;font-family:${SANS};font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:${BRAND.muted};">Total</td>
       <td align="right" style="padding:18px 0 0;font-family:${SERIF};font-size:20px;color:${BRAND.ink};white-space:nowrap;">${escapeHtml(orderTotal)}</td>
     </tr>
+    ${chargedRow}
   </table>
 
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 28px;background-color:${BRAND.cream};border:1px solid ${BRAND.border};">
@@ -231,19 +278,32 @@ export async function sendBrandedEmail(params: { to: string; subject: string; bo
     contentHtml: prose(escapeHtml(params.bodyText)),
   });
 
-  const resend = getResend();
-  await resend.emails.send({
+  // The admin reply screen marks the enquiry "replied" unless this throws, so
+  // a rejected send has to surface as an error rather than a silent success.
+  const sent = await deliver('branded email', {
     from: FROM_EMAIL,
     replyTo: CONTACT_EMAIL,
     to: params.to,
     subject: params.subject,
     html,
   });
+  if (!sent) throw new Error('Email was rejected by the mail provider.');
 }
 
-type OrderEmailItem = { name: string; size: string; quantity: number; price: string };
+type OrderEmailItem = { name: string; size: string; quantity: number; price: string; colour?: string | null };
 
-export type OrderConfirmationPayload = {
+// Optional money lines for the order summary card. All USD except the
+// charged pair, which is whatever the provider actually collected.
+type OrderSummaryExtras = {
+  subtotal?: number;
+  discountCode?: string | null;
+  discountUsd?: number | null;
+  taxUsd?: number | null;
+  chargedAmount?: number | null;
+  chargedCurrency?: string | null;
+};
+
+export type OrderConfirmationPayload = OrderSummaryExtras & {
   customerName: string;
   customerEmail: string;
   items: OrderEmailItem[];
@@ -278,14 +338,16 @@ export async function sendOrderConfirmationEmail(payload: OrderConfirmationPaylo
       '{{shippingAddress}}': shippingAddress,
     },
     {
-      '{{orderSummary}}': renderOrderSummary(payload.items, orderTotal, shippingAddress),
+      '{{orderSummary}}': renderOrderSummary(payload.items, orderTotal, shippingAddress, payload),
       '{{shopButton}}': button('Continue shopping', `${SITE}/shop`),
     },
   );
-  if (!email) return false;
+  if (!email) {
+    console.error('[email] order confirmation not sent: template "order-confirmation" is missing');
+    return false;
+  }
 
-  const resend = getResend();
-  await resend.emails.send({
+  return deliver('order confirmation', {
     from: FROM_EMAIL,
     // Sending doesn't need a mailbox, but replies do — and orders@ has none,
     // so without this every "can I change the size?" would bounce.
@@ -294,7 +356,6 @@ export async function sendOrderConfirmationEmail(payload: OrderConfirmationPaylo
     subject: email.subject,
     html: email.html,
   });
-  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -314,15 +375,13 @@ export async function sendWelcomeEmail(params: { to: string; firstName: string }
   );
   if (!email) return false;
 
-  const resend = getResend();
-  await resend.emails.send({
+  return deliver('welcome email', {
     from: FROM_EMAIL,
     replyTo: CONTACT_EMAIL,
     to: params.to,
     subject: email.subject,
     html: email.html,
   });
-  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -359,7 +418,6 @@ function detailRows(rows: Array<[string, string | null | undefined]>): string {
 }
 
 export async function sendCustomRequestEmails(payload: CustomRequestPayload): Promise<void> {
-  const resend = getResend();
   const fullName = [payload.firstName, payload.lastName].filter(Boolean).join(' ');
   const m = payload.measurements || {};
   const measurementText = Object.entries(m)
@@ -380,7 +438,7 @@ export async function sendCustomRequestEmails(payload: CustomRequestPayload): Pr
     {},
   );
   if (ack) {
-    await resend.emails.send({
+    await deliver('custom request acknowledgement', {
       from: FROM_EMAIL,
       replyTo: CONTACT_EMAIL,
       to: payload.email,
@@ -410,7 +468,7 @@ export async function sendCustomRequestEmails(payload: CustomRequestPayload): Pr
       <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">Reply directly to this email to reach ${escapeHtml(payload.firstName)}.</p>`,
   });
 
-  await resend.emails.send({
+  await deliver('custom request notification', {
     from: FROM_EMAIL,
     // Replying to the notification should reach the customer, not ourselves.
     replyTo: payload.email,
@@ -428,23 +486,38 @@ export async function sendCustomRequestEmails(payload: CustomRequestPayload): Pr
 // before, which is how the Square route ended up sending neither.
 // ---------------------------------------------------------------------------
 
-/** Comma-separated override so recipients can change without a deploy. */
+/**
+ * Who gets the studio's copy of each order: ORDER_NOTIFICATION_EMAILS, a
+ * comma-separated list set in the hosting environment.
+ *
+ * There is deliberately no built-in list. Personal addresses used to be
+ * hard-coded here, in a public repository. Unset means nobody is notified —
+ * and says so loudly in the logs — rather than mailing customer details to an
+ * address nobody chose.
+ */
 function notificationRecipients(): string[] {
   const raw = process.env.ORDER_NOTIFICATION_EMAILS;
-  if (raw) {
-    const list = raw.split(',').map(s => s.trim()).filter(Boolean);
-    if (list.length) return list;
+  const list = (raw || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (list.length === 0) {
+    console.warn('[email] ORDER_NOTIFICATION_EMAILS is not set — no studio order notification will be sent');
   }
-  return ['t.mol.med@gmail.com', 'info@bloomingdew.com', 'josphinejames1@gmail.com'];
+  return list;
 }
 
 export type OrderNotificationPayload = OrderConfirmationPayload & {
   orderId?: string | null;
   customerPhone?: string | null;
   paymentProvider?: string | null;
+  /** Provider's payment reference, for matching against the dashboard. */
+  paymentReference?: string | null;
+  /** Things the studio must check by hand (stock short, amount mismatch…). Studio copy only. */
+  reviewNotes?: string[];
 };
 
-export async function sendOrderNotificationEmail(payload: OrderNotificationPayload): Promise<void> {
+export async function sendOrderNotificationEmail(payload: OrderNotificationPayload): Promise<boolean> {
+  const recipients = notificationRecipients();
+  if (recipients.length === 0) return false;
+
   const orderTotal = `$${Number(payload.orderTotal).toFixed(2)}`;
   const shippingAddress = [
     payload.shipping.address,
@@ -460,26 +533,111 @@ export async function sendOrderNotificationEmail(payload: OrderNotificationPaylo
     ['Email', payload.customerEmail],
     ['Phone', payload.customerPhone],
     ['Paid via', payload.paymentProvider],
+    ['Payment ref', payload.paymentReference],
   ]);
 
+  const review = payload.reviewNotes?.length
+    ? `
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 8px;border:1px solid #C0392B;">
+        <tr><td style="padding:14px 18px;font-family:${SANS};font-size:13px;line-height:1.7;color:#C0392B;">
+          <strong>Needs review before fulfilling</strong><br>${payload.reviewNotes.map(n => escapeHtml(n)).join('<br>')}
+        </td></tr>
+      </table>`
+    : '';
+
   const html = shell({
-    eyebrow: 'New order',
+    eyebrow: payload.reviewNotes?.length ? 'New order — needs review' : 'New order',
     heading: `${orderTotal} — ${payload.customerName}`,
     preheader: `${payload.customerName} ordered ${payload.items.length} item(s) — ${orderTotal}`,
     contentHtml: `
-      ${renderOrderSummary(payload.items, orderTotal, shippingAddress)}
+      ${review}
+      ${renderOrderSummary(payload.items, orderTotal, shippingAddress, payload)}
       ${details}
       <p style="margin:26px 0 0;font-family:${SANS};font-size:13px;line-height:1.8;color:${BRAND.muted};">Reply to this email to reach the customer directly.</p>`,
   });
 
-  const resend = getResend();
-  await resend.emails.send({
+  return deliver('order notification', {
     from: FROM_EMAIL,
     replyTo: payload.customerEmail,
-    to: notificationRecipients(),
-    subject: `New order — ${orderTotal} — ${payload.customerName}`,
+    to: recipients,
+    subject: `${payload.reviewNotes?.length ? 'REVIEW — ' : ''}New order — ${orderTotal} — ${payload.customerName}`,
     html,
   });
+}
+
+// ---------------------------------------------------------------------------
+// "Payment taken, order not recorded" alert
+//
+// The one situation that must never be silent: the provider has the
+// customer's money and our database has no order. Sent to the studio with
+// everything needed to create the order by hand.
+// ---------------------------------------------------------------------------
+
+export type PaymentAlertPayload = {
+  provider: string;
+  reference: string;
+  problem: string;
+  chargedAmount?: number | null;
+  chargedCurrency?: string | null;
+  totalUsd?: number | null;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  customerPhone?: string | null;
+  shippingAddress?: string | null;
+  items?: OrderEmailItem[];
+  discountCode?: string | null;
+};
+
+export async function sendPaymentAlertEmail(payload: PaymentAlertPayload): Promise<boolean> {
+  try {
+    // Falls back to the studio's own contact mailbox: this alert is too
+    // important to drop just because the notification list is unset.
+    const configured = notificationRecipients();
+    const recipients = configured.length ? configured : [CONTACT_EMAIL];
+
+    const charged = typeof payload.chargedAmount === 'number' && payload.chargedCurrency
+      ? formatMoney(payload.chargedAmount, payload.chargedCurrency)
+      : null;
+    const itemText = (payload.items || [])
+      .map(i => `${i.quantity} × ${i.name}${i.colour ? ` (${i.colour})` : ''}, size ${i.size}, ${i.price}`)
+      .join(' · ');
+
+    const details = detailRows([
+      ['Provider', payload.provider],
+      ['Payment ref', payload.reference],
+      ['Charged', charged],
+      ['Total (USD)', typeof payload.totalUsd === 'number' ? `$${payload.totalUsd.toFixed(2)}` : null],
+      ['Customer', payload.customerName],
+      ['Email', payload.customerEmail],
+      ['Phone', payload.customerPhone],
+      ['Ship to', payload.shippingAddress],
+      ['Items', itemText],
+      ['Discount code', payload.discountCode],
+    ]);
+
+    const html = shell({
+      eyebrow: 'Action needed',
+      heading: 'Payment received — order not recorded',
+      preheader: `${payload.provider} ${payload.reference}: ${payload.problem}`,
+      contentHtml: `
+        <p style="margin:0 0 16px;font-family:${SANS};font-size:15px;line-height:1.85;color:${BRAND.body};">A customer has been charged but the order could not be saved automatically. Please check the payment in the ${escapeHtml(payload.provider)} dashboard and create or confirm the order by hand.</p>
+        <p style="margin:0;font-family:${SANS};font-size:14px;line-height:1.8;color:#C0392B;">${escapeHtml(payload.problem)}</p>
+        ${details}`,
+    });
+
+    return await deliver('payment alert', {
+      from: FROM_EMAIL,
+      ...(payload.customerEmail ? { replyTo: payload.customerEmail } : {}),
+      to: recipients,
+      subject: `ACTION NEEDED — payment without an order — ${payload.provider} ${payload.reference}`,
+      html,
+    });
+  } catch (err) {
+    // Never throws into a payment handler; the caller has already logged the
+    // underlying failure with the same reference.
+    console.error('[email] payment alert failed:', err);
+    return false;
+  }
 }
 
 /**

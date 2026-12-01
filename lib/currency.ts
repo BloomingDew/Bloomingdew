@@ -107,3 +107,22 @@ export function formatFromUsd(usd: number, rate: number, currency: string): stri
 export function toMinorUnits(amount: number, currency: string): number {
   return isZeroDecimal(currency) ? Math.round(amount) : Math.round(amount * 100);
 }
+
+// Cart subtotal in a local currency, defined as the sum of the line amounts
+// the customer actually sees: each UNIT price is converted and rounded once
+// (that is the price shown on the product and in the bag), then multiplied by
+// its quantity. Converting the USD subtotal in one go rounds differently, so
+// the subtotal would not equal the lines above it.
+export function lineTotalLocal(unitUsd: number, quantity: number, rate: number, currency: string): number {
+  return convertFromUsd(unitUsd, rate, currency) * quantity;
+}
+
+export function subtotalLocal(
+  lines: { priceUsd: number; quantity: number }[],
+  rate: number,
+  currency: string,
+): number {
+  const sum = lines.reduce((acc, l) => acc + lineTotalLocal(l.priceUsd, l.quantity, rate, currency), 0);
+  // Guard against float drift on 2-decimal currencies (0.1 + 0.2).
+  return isZeroDecimal(currency) ? Math.round(sum) : Math.round(sum * 100) / 100;
+}

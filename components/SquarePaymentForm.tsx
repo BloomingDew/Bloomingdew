@@ -9,19 +9,46 @@ type Props = {
     firstName: string; lastName: string; email: string; phone: string;
     address: string; apartment: string; city: string; postcode: string; country: string;
   };
-  userId: string | null;
+  // Kept for callers; no longer sent. The server takes the account from the
+  // signed-in session, never from the request body.
+  userId?: string | null;
   discountCode?: string | null;
+  // Browser cart session, so the server's stock check doesn't count this
+  // shopper's own holds against them.
+  sessionId?: string | null;
   loading: boolean;
   setLoading: (v: boolean) => void;
   onSuccess: (orderId: string) => void;
+  // Payment taken but the order is not confirmed yet — show the honest state.
+  onPendingConfirmation?: (reference: string) => void;
+  // The server's total differs from the one shown: re-display before paying.
+  onReprice?: (quote: unknown) => void;
+  // The discount code no longer validates server-side: drop it from the page.
+  onDiscountRejected?: () => void;
   onError: (msg: string) => void;
 };
+
+// One checkout attempt = one id (Square's idempotency key) + one card token.
+// Both are re-sent unchanged when the outcome of a request is unknown, so the
+// server and Square can recognise the retry and not charge a second time.
+type Attempt = { id: string; token: string | null };
+
+function newAttemptId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  // Older browsers: same shape, from getRandomValues.
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+const UNCONFIRMED = 'We could not confirm your payment. Please press Pay again to check — you will not be charged twice.';
 
 declare global {
   interface Window { Square?: any }
 }
 
-export default function SquarePaymentForm({ amount, items, shipping, userId, discountCode, loading, setLoading, onSuccess, onError }: Props) {
+export default function SquarePaymentForm({ amount, items, shipping, discountCode, sessionId, loading, setLoading, onSuccess, onPendingConfirmation, onReprice, onDiscountRejected, onError }: Props) {
+  const attemptRef = useRef<Attempt | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardInstance = useRef<any>(null);
   const paymentsRef = useRef<any>(null);
@@ -82,39 +109,72 @@ export default function SquarePaymentForm({ amount, items, shipping, userId, dis
     setLoading(true);
     onError('');
 
+    // Reuse the attempt (and its card token) left by a request whose outcome
+    // we never learned; otherwise start a new one.
+    const attempt: Attempt = attemptRef.current ?? { id: newAttemptId(), token: null };
+    attemptRef.current = attempt;
+
     try {
-      const result = await cardInstance.current.tokenize();
-      if (result.status !== 'OK') {
-        const msg = result.errors?.map((e: any) => e.message).join(', ') || 'Card details invalid.';
-        onError(msg);
-        setLoading(false);
-        return;
+      if (!attempt.token) {
+        const result = await cardInstance.current.tokenize();
+        if (result.status !== 'OK') {
+          const msg = result.errors?.map((e: any) => e.message).join(', ') || 'Card details invalid.';
+          attemptRef.current = null; // nothing was sent
+          onError(msg);
+          setLoading(false);
+          return;
+        }
+        attempt.token = result.token;
       }
 
       const res = await fetch('/api/square/payment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sourceId: result.token,
+          sourceId: attempt.token,
+          attemptId: attempt.id,
           amountUsd: amount,
           items,
           shipping,
-          userId,
           discountCode: discountCode || null,
+          sessionId: sessionId || null,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
-      if (!res.ok) {
+      if (res.ok && data.orderId) {
+        attemptRef.current = null;
+        onSuccess(data.orderId);
+        return;
+      }
+
+      // Charged, but the order is still being confirmed on our side.
+      if (res.ok && data.pendingConfirmation) {
+        attemptRef.current = null;
+        if (onPendingConfirmation) onPendingConfirmation(String(data.reference || attempt.id));
+        else onSuccess(String(data.reference || attempt.id));
+        return;
+      }
+
+      if (data.charged === false) {
+        // The server is certain no money moved: the next press is a new attempt
+        // with a fresh card token.
+        attemptRef.current = null;
+        if (data.code === 'price_changed' && data.quote && onReprice) onReprice(data.quote);
+        if (data.code === 'invalid_discount' && onDiscountRejected) onDiscountRejected();
         onError(data.error || 'Payment failed. Please try again.');
         setLoading(false);
         return;
       }
 
-      onSuccess(data.orderId);
+      // Anything else: we don't know whether the charge happened. Keep the
+      // attempt so pressing Pay again re-sends the identical request.
+      onError(data.error || UNCONFIRMED);
+      setLoading(false);
     } catch {
-      onError('Something went wrong. Please try again.');
+      // Network failure after the request may have left — same as above.
+      onError(UNCONFIRMED);
       setLoading(false);
     }
   };

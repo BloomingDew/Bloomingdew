@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { createReservation, removeReservation, clearAllReservations } from '../lib/inventory';
 import { trackTikTok, toContents } from '../lib/tiktok';
 
@@ -17,6 +17,9 @@ export type CartItem = {
   // (product, colour, size), so Red/10 and Green/10 are separate lines.
   colourId?: string | null;
   colourName?: string | null;
+  // Product photo URL for the bag and checkout. Optional: lines saved before
+  // this field existed (and any caller that doesn't set it) simply have none.
+  image?: string;
 };
 
 // A cart line is identified by product + colour + size.
@@ -31,6 +34,13 @@ type CartContextType = {
   removeItem: (id: number, size: string, colourId?: string | null) => void;
   updateQuantity: (id: number, size: string, quantity: number, colourId?: string | null) => Promise<{ success: boolean; message?: string }>;
   clearCart: () => void;
+  // Replace saved unit prices with the server's current ones (from
+  // /api/cart/price). Returns true when any price actually changed.
+  syncPrices: (lines: { id: number; size: string; colourId?: string | null; unitPrice: number }[]) => boolean;
+  // A message the shopper should see about their bag (e.g. a hold expired).
+  // Shown as a toast by the provider itself; exposed so pages can also place it inline.
+  notice: string | null;
+  dismissNotice: () => void;
   totalItems: number;
   totalPriceUsd: number; // cart subtotal in USD; format per currency at display time
   isOpen: boolean;
@@ -44,6 +54,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Ready-to-wear lines are held for 30 minutes. When a hold lapses the line
+  // is removed (we can no longer promise the piece) — but never silently: say
+  // which pieces went and that they can be added again.
+  const expiredNotice = (expired: CartItem[]) => {
+    const names = [...new Set(expired.map(i => `${i.name} (size ${i.size})`))];
+    return `Your 30-minute hold on ${names.join(', ')} ran out, so ${names.length > 1 ? 'they were' : 'it was'} removed from your bag. You can add ${names.length > 1 ? 'them' : 'it'} again if still available.`;
+  };
+  const isExpired = (i: CartItem, now: number) =>
+    // expiresAt may be a string after rehydration from localStorage
+    !i.madeToOrder && !!i.expiresAt && new Date(i.expiresAt).getTime() <= now;
 
   // Load from localStorage on mount
   useEffect(() => {
@@ -51,14 +73,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const stored = localStorage.getItem('bloomingdew_cart');
       if (stored) {
         const parsed: CartItem[] = JSON.parse(stored);
-        const now = new Date();
-        const valid = parsed.filter(i =>
-          // Drop legacy items saved before the USD refactor (no numeric priceUsd)…
-          typeof i.priceUsd === 'number' &&
-          // …and expired reservations.
-          (i.madeToOrder || !i.expiresAt || new Date(i.expiresAt) > now),
-        );
-        setItems(valid);
+        const now = Date.now();
+        // Drop legacy items saved before the USD refactor (no numeric priceUsd)…
+        const priced = parsed.filter(i => typeof i.priceUsd === 'number');
+        // …and expired reservations, telling the shopper which ones.
+        const expired = priced.filter(i => isExpired(i, now));
+        if (expired.length > 0) setNotice(expiredNotice(expired));
+        setItems(priced.filter(i => !isExpired(i, now)));
       }
     } catch {}
     setHydrated(true);
@@ -74,11 +95,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const interval = setInterval(() => {
       const now = Date.now();
-      setItems(prev => prev.filter(item => {
-        if (item.madeToOrder || !item.expiresAt) return true;
-        // expiresAt may be a string after rehydration from localStorage
-        return new Date(item.expiresAt).getTime() > now;
-      }));
+      setItems(prev => {
+        const expired = prev.filter(item => isExpired(item, now));
+        if (expired.length === 0) return prev;
+        setNotice(expiredNotice(expired));
+        return prev.filter(item => !isExpired(item, now));
+      });
     }, 60 * 1000);
     return () => clearInterval(interval);
   }, []);
@@ -194,16 +216,59 @@ export function CartProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('bloomingdew_cart');
   };
 
+  // Not a state updater on purpose: the caller needs to know, synchronously,
+  // whether anything changed (to tell the shopper), so this compares against
+  // the items of the current render.
+  const syncPrices = (
+    lines: { id: number; size: string; colourId?: string | null; unitPrice: number }[],
+  ): boolean => {
+    let changed = false;
+    const next = items.map(item => {
+      const line = lines.find(l => sameLine(l, item));
+      if (!line || !Number.isFinite(line.unitPrice) || Math.abs(line.unitPrice - item.priceUsd) < 0.005) return item;
+      changed = true;
+      // A struck-through "was" price only makes sense while it is higher.
+      const keepOriginal = item.originalPriceUsd !== undefined && item.originalPriceUsd > line.unitPrice;
+      return { ...item, priceUsd: line.unitPrice, originalPriceUsd: keepOriginal ? item.originalPriceUsd : undefined };
+    });
+    if (changed) setItems(next);
+    return changed;
+  };
+
+  const dismissNotice = useCallback(() => setNotice(null), []);
+
   const totalItems = items.reduce((sum, i) => sum + i.quantity, 0);
   const totalPriceUsd = items.reduce((sum, i) => sum + i.priceUsd * i.quantity, 0);
 
   return (
     <CartContext.Provider value={{
       items, addItem, removeItem, updateQuantity, clearCart,
+      syncPrices, notice, dismissNotice,
       totalItems, totalPriceUsd,
       isOpen, openCart: () => setIsOpen(true), closeCart: () => setIsOpen(false),
     }}>
       {children}
+      {/* Bag notice. Rendered here so it appears on whatever page the shopper
+          is on when a hold expires, without every page having to place it. */}
+      {notice && (
+        <div role="status" aria-live="polite" style={{
+          position: 'fixed', left: '1rem', right: '1rem', bottom: '1rem', zIndex: 1000,
+          maxWidth: '440px', margin: '0 auto',
+          backgroundColor: '#FFF8F0', border: '1px solid #C9A882',
+          padding: '0.9rem 1rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-start',
+          boxShadow: '0 6px 24px rgba(44,44,44,0.12)',
+        }}>
+          <p style={{ flex: 1, margin: 0, fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', lineHeight: 1.6, color: '#2C2C2C' }}>
+            {notice}
+          </p>
+          <button onClick={dismissNotice} aria-label="Dismiss" style={{
+            background: 'none', border: 'none', cursor: 'pointer', padding: 0,
+            fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', lineHeight: 1, color: '#5C5450',
+          }}>
+            ✕
+          </button>
+        </div>
+      )}
     </CartContext.Provider>
   );
 }

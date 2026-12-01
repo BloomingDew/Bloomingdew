@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { finalizeOrder, type Shipping } from '../../../../lib/orders-server';
+import { finalizeOrder, stripeEnabled, STRIPE_DISABLED_BODY, type Shipping } from '../../../../lib/orders-server';
 import { getSessionUserId } from '../../../../lib/admin-server';
 
 // Inline (non-redirect) success path: Stripe confirmed the payment on the client
@@ -7,6 +7,9 @@ import { getSessionUserId } from '../../../../lib/admin-server';
 // webhook is the safety net for authenticated-card redirects and closed tabs;
 // finalizeOrder is idempotent, so both running is safe.
 export async function POST(req: NextRequest) {
+  // This route only finalizes Stripe payments, so it is closed with them.
+  if (!stripeEnabled()) return NextResponse.json(STRIPE_DISABLED_BODY, { status: 410 });
+
   let body: { paymentIntentId: string; items: unknown; shipping: Shipping; userId?: string | null };
   try {
     body = await req.json();
