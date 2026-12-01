@@ -20,6 +20,8 @@ const STATIC_ROUTES: Array<{ path: string; priority: number; changeFrequency: Me
   { path: '/faq', priority: 0.6, changeFrequency: 'monthly' },
   { path: '/order-guide', priority: 0.6, changeFrequency: 'monthly' },
   { path: '/refund-policy', priority: 0.3, changeFrequency: 'yearly' },
+  { path: '/privacy', priority: 0.2, changeFrequency: 'yearly' },
+  { path: '/terms', priority: 0.2, changeFrequency: 'yearly' },
 ];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {

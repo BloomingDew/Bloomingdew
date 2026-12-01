@@ -31,6 +31,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to send the email.' }, { status: 500 });
   }
 
-  await supabaseService.from('enquiries').update({ status: 'replied' }).eq('id', enquiryId);
+  const { error: statusError } = await supabaseService
+    .from('enquiries').update({ status: 'replied' }).eq('id', enquiryId);
+  if (statusError) {
+    // The email has gone — say so, and say the status didn't follow, so the
+    // admin doesn't send the same reply twice.
+    console.error('[enquiries/reply] status update failed:', statusError.message);
+    return NextResponse.json({
+      success: true,
+      warning: 'Reply sent, but the enquiry could not be marked as replied.',
+    });
+  }
   return NextResponse.json({ success: true });
 }

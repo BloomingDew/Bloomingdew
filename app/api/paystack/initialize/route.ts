@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { priceOrder, savePendingOrder, type Shipping } from '../../../../lib/orders-server';
-import { validateDiscountCode } from '../../../../lib/discounts';
-import { getTaxRate, taxAmountUsd } from '../../../../lib/tax';
-import { supabaseService } from '../../../../lib/admin-server';
-import { convertFromUsd, toMinorUnits } from '../../../../lib/currency';
+import { randomUUID } from 'crypto';
+import {
+  quoteOrder, quoteForClient, nairaCharge, checkStock, stockMessage, validateShipping,
+  savePendingOrder, deletePendingOrder, PAYSTACK_REFERENCE_PREFIX,
+} from '../../../../lib/orders-server';
+import { getSessionUserId } from '../../../../lib/admin-server';
 import { rateLimit } from '../../../../lib/rate-limit';
 
 // Availability probe — checkout hides the Paystack option when the key
@@ -14,7 +15,11 @@ export async function GET() {
 
 // Paystack charges in NGN. The order is re-priced server-side in USD (base),
 // converted at the same fx rate the storefront displays, and initialized with
-// Paystack; the callback route verifies the payment before recording anything.
+// Paystack; the callback route and the webhook verify the payment before
+// recording anything.
+//
+// Nothing here charges the customer — every error response below is safe to
+// describe as "you have not been charged".
 export async function POST(req: NextRequest) {
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   if (!rateLimit(`paystack:${ip}`, 5, 60_000).allowed) {
@@ -27,10 +32,11 @@ export async function POST(req: NextRequest) {
   }
 
   let body: {
-    items: unknown;
-    shipping: Shipping;
-    userId?: string | null;
-    discountCode?: string | null;
+    items?: unknown;
+    shipping?: unknown;
+    discountCode?: unknown;
+    sessionId?: unknown;
+    expectedAmountKobo?: unknown;
   };
   try {
     body = await req.json();
@@ -38,85 +44,128 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
   }
 
-  const { items, shipping, userId, discountCode } = body;
-  if (!shipping?.email || !shipping?.address) {
-    return NextResponse.json({ error: 'Missing shipping details.' }, { status: 400 });
+  const checked = validateShipping(body.shipping);
+  if (!checked.ok) {
+    return NextResponse.json({ error: checked.error, code: 'invalid_shipping' }, { status: 400 });
   }
+  const shipping = checked.shipping;
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.slice(0, 80) : null;
 
-  // Re-price from the database — never trust client amounts.
-  let pricing;
+  // The account an order belongs to comes from the verified session cookie,
+  // never the request body — otherwise anyone could attach an order to
+  // someone else's account by posting their id.
+  const userId = await getSessionUserId();
+
+  // Re-price from the database — never trust client amounts. A discount code
+  // that no longer validates is an error here, not a silent full-price charge.
+  const quoted = await quoteOrder({ items: body.items, discountCode: body.discountCode, country: shipping.country });
+  if (!quoted.ok) {
+    return NextResponse.json({ error: quoted.error, code: quoted.code }, { status: quoted.status });
+  }
+  const quote = quoted.quote;
+
+  // Ready-to-wear sizes must actually be in stock before we take money.
   try {
-    pricing = await priceOrder(items);
-  } catch {
-    return NextResponse.json({ error: 'One or more items are unavailable.' }, { status: 400 });
-  }
-
-  let discountUsd = 0;
-  let appliedCode: string | null = null;
-  if (discountCode) {
-    const check = await validateDiscountCode(discountCode, pricing.subtotal);
-    if (check.valid) {
-      discountUsd = check.discountUsd;
-      appliedCode = discountCode.toUpperCase().trim();
+    const short = await checkStock(quote.pricing.lines, sessionId);
+    if (short.length > 0) {
+      return NextResponse.json({ error: stockMessage(short), code: 'out_of_stock', unavailable: short }, { status: 409 });
     }
+  } catch (err) {
+    console.error('[paystack/initialize] stock check failed:', (err as Error)?.message || err);
+    return NextResponse.json({ error: 'We couldn’t confirm stock just now. Please try again in a moment.' }, { status: 503 });
   }
-  // Destination-based tax on the discounted subtotal (admin-configured rate).
-  const taxRate = await getTaxRate(shipping.country);
-  const taxUsd = taxAmountUsd(Math.max(0, pricing.subtotal - discountUsd), taxRate);
-  const totalUsd = Math.max(0, pricing.subtotal - discountUsd) + taxUsd;
 
   // Convert at the displayed storefront rate (fx_rates, refreshed daily).
-  const { data: rateRow } = await supabaseService
-    .from('fx_rates').select('rate_vs_usd').eq('currency', 'NGN').maybeSingle();
-  const rate = Number(rateRow?.rate_vs_usd);
-  if (!rate || rate <= 0) {
+  const naira = await nairaCharge(quote.totalUsd);
+  if (!naira) {
     return NextResponse.json({ error: 'Naira pricing is unavailable right now. Please pay by card instead.' }, { status: 503 });
   }
-  const totalNgn = convertFromUsd(totalUsd, rate, 'NGN');
-  const amountKobo = toMinorUnits(totalNgn, 'NGN');
-  if (amountKobo <= 0) {
+  if (naira.amountKobo <= 0) {
     return NextResponse.json({ error: 'Order total is invalid.' }, { status: 400 });
   }
 
-  const origin = req.nextUrl.origin;
-  const initRes = await fetch('https://api.paystack.co/transaction/initialize', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      email: shipping.email,
-      amount: amountKobo,
-      currency: 'NGN',
-      callback_url: `${origin}/api/paystack/callback`,
-      metadata: {
-        custom_fields: [
-          { display_name: 'Customer', variable_name: 'customer', value: `${shipping.firstName} ${shipping.lastName}` },
-        ],
+  // The customer must be charged the amount they were shown. If the page's
+  // figure is stale (price, discount or rate moved), send back the fresh
+  // totals so it can re-display them and ask again — don't charge a surprise.
+  const expected = Number(body.expectedAmountKobo);
+  if (Number.isFinite(expected) && expected > 0 && Math.round(expected) !== naira.amountKobo) {
+    return NextResponse.json({
+      error: 'Your order total has changed. Please review the updated total and try again.',
+      code: 'price_changed',
+      quote: quoteForClient(quote, naira),
+    }, { status: 409 });
+  }
+
+  // Our own reference, generated up front, so the order context can be saved
+  // BEFORE the customer is sent anywhere to pay.
+  const reference = `${PAYSTACK_REFERENCE_PREFIX}${randomUUID().replace(/-/g, '')}`;
+
+  // Save the order context (+ the exact expected charge). If this fails we
+  // stop: a customer who pays without it has paid for an order nobody can see.
+  const saved = await savePendingOrder(reference, {
+    items: quote.pricing.lines.map(l => ({ id: l.id, size: l.size, quantity: l.quantity, colourId: l.colourId ?? null })),
+    shipping,
+    userId,
+    subtotal: quote.pricing.subtotal,
+    discountCode: quote.discountCode,
+    extras: {
+      snapshot: {
+        lines: quote.pricing.lines,
+        subtotal: quote.pricing.subtotal,
+        discountCode: quote.discountCode,
+        discountUsd: quote.discountUsd,
+        taxUsd: quote.taxUsd,
+        totalUsd: quote.totalUsd,
+        chargedCurrency: 'NGN',
+        amountMinor: naira.amountKobo,
+        fxRate: naira.rate,
+        sessionId,
       },
-    }),
+      // Pre-snapshot shape, still written so a rollback can read this row.
+      paystack: { amountKobo: naira.amountKobo, totalUsd: quote.totalUsd, discountUsd: quote.discountUsd, taxUsd: quote.taxUsd },
+    },
   });
+  if (!saved) {
+    return NextResponse.json(
+      { error: 'We couldn’t start your payment just now. You have not been charged — please try again.' },
+      { status: 503 },
+    );
+  }
+
+  const origin = req.nextUrl.origin;
+  let initRes: Response;
+  try {
+    initRes = await fetch('https://api.paystack.co/transaction/initialize', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: shipping.email,
+        amount: naira.amountKobo,
+        currency: 'NGN',
+        reference,
+        callback_url: `${origin}/api/paystack/callback`,
+        metadata: {
+          custom_fields: [
+            { display_name: 'Customer', variable_name: 'customer', value: `${shipping.firstName} ${shipping.lastName}` },
+          ],
+        },
+      }),
+    });
+  } catch (err) {
+    console.error('[paystack/initialize] network error:', (err as Error)?.message || err);
+    await deletePendingOrder(reference);
+    return NextResponse.json({ error: 'Could not reach Paystack. You have not been charged — please try again.' }, { status: 502 });
+  }
 
   const init = await initRes.json().catch(() => null);
-  if (!initRes.ok || !init?.status || !init?.data?.reference || !init?.data?.authorization_url) {
+  if (!initRes.ok || !init?.status || !init?.data?.authorization_url) {
     console.error('[paystack/initialize] error:', init?.message || initRes.status);
+    await deletePendingOrder(reference);
     return NextResponse.json({ error: 'Could not start the Paystack payment. Please try again.' }, { status: 502 });
   }
 
-  // Stash the order context (+ the exact expected charge) for the callback.
-  await savePendingOrder(init.data.reference, {
-    items: items as { id: number; size: string; quantity: number }[],
-    shipping: {
-      ...shipping,
-      // Extra context rides inside the shipping jsonb (same pattern as Stripe's
-      // discountCode) — the callback verifies the paid amount against this.
-      paystack: { amountKobo, totalUsd, discountUsd, taxUsd },
-    } as Shipping,
-    userId: userId ?? null,
-    subtotal: pricing.subtotal,
-    discountCode: appliedCode,
-  });
-
-  return NextResponse.json({ authorizationUrl: init.data.authorization_url });
+  return NextResponse.json({ authorizationUrl: init.data.authorization_url, reference });
 }

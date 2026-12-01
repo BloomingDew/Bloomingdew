@@ -1,14 +1,16 @@
 import { NextResponse } from 'next/server';
-import { supabaseService } from '../../../lib/admin-server';
+import { getAboutImageUrl } from './data';
 
-// site_settings is locked down by RLS, so the consumer About page reads
-// the image through this route (service role) rather than the anon client.
+// Public, read-only. The About page reads the same value on the server (see
+// app/about/page.tsx); the route stays for JSON consumers.
 export async function GET() {
-  const { data } = await supabaseService
-    .from('site_settings')
-    .select('value')
-    .eq('key', 'about_image_url')
-    .single();
-
-  return NextResponse.json({ url: data?.value ?? null });
+  try {
+    const url = await getAboutImageUrl();
+    // Changes only when the admin swaps the photo: cache at the CDN.
+    return NextResponse.json({ url }, {
+      headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600' },
+    });
+  } catch {
+    return NextResponse.json({ url: null }, { headers: { 'Cache-Control': 'no-store' } });
+  }
 }

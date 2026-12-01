@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAdminUser, supabaseService } from '../../../../lib/admin-server';
+import { fetchAll, PAID_STATUSES } from '../_lib/fetch-all';
 
 type OrderRow = {
   total: number | null;
@@ -8,8 +9,8 @@ type OrderRow = {
   items: { id?: number; name?: string; quantity?: number }[] | null;
 };
 
-// Sales analytics for the admin dashboard. All numbers exclude cancelled
-// orders; "paid revenue" counts paid/shipped/delivered.
+// Sales analytics for the admin dashboard. All numbers count only orders
+// that were paid for: paid, shipped or delivered.
 export async function GET() {
   if (!(await getAdminUser())) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -18,13 +19,18 @@ export async function GET() {
   const since = new Date();
   since.setDate(since.getDate() - 60);
 
-  const { data, error } = await supabaseService
-    .from('orders')
-    .select('total, status, created_at, items')
-    .gte('created_at', since.toISOString());
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  // Page through the window — a plain select stops at 1000 rows.
+  const { data, error } = await fetchAll<OrderRow>((from, to) =>
+    supabaseService
+      .from('orders')
+      .select('total, status, created_at, items')
+      .gte('created_at', since.toISOString())
+      .order('created_at')
+      .order('id')
+      .range(from, to));
+  if (error) return NextResponse.json({ error }, { status: 500 });
 
-  const orders = ((data || []) as OrderRow[]).filter(o => o.status !== 'cancelled' && o.status !== 'pending');
+  const orders = data.filter(o => PAID_STATUSES.includes(o.status));
 
   const now = new Date();
   const dayKey = (d: Date) => d.toISOString().slice(0, 10);

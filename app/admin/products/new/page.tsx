@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession, supabaseAuth } from '../../../../lib/supabase-admin';
 import { supabase } from '../../../../lib/supabase';
-import { compressImage } from '../../../../lib/compressImage';
+import { uploadSizedImage, removeImageByUrl } from '../../../../lib/uploadSizedImage';
 import { toast } from '../../../../components/Toast';
 import { STOCKED_SIZES } from '../../../../lib/sizes';
 
@@ -35,6 +35,9 @@ export default function NewProductPage() {
   const [activeColourIndex, setActiveColourIndex] = useState(0);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  // Set once the product row exists; Save stays disabled from then on.
+  const [createdId, setCreatedId] = useState<number | null>(null);
+  const submittingRef = useRef(false);
   const [hasColours, setHasColours] = useState(false);
   const [pendingColours, setPendingColours] = useState<PendingColour[]>([]);
   const [newColourName, setNewColourName] = useState('');
@@ -65,23 +68,31 @@ export default function NewProductPage() {
     const slots = Math.max(0, MAX_IMAGES - images.length);
     const selected = Array.from(files).slice(0, slots);
     const uploaded = await Promise.all(selected.map(async (file) => {
-      const compressed = await compressImage(file);
-      const ext = compressed.name.split('.').pop()?.toLowerCase();
-      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error } = await supabaseAuth.storage.from('product-image').upload(fileName, compressed);
-      if (error) return null;
-      const { data } = supabaseAuth.storage.from('product-image').getPublicUrl(fileName);
-      return { url: data.publicUrl, alt_text: form.name || file.name, path: fileName, colourIndex: null };
+      try {
+        const { url } = await uploadSizedImage(supabaseAuth, file);
+        return { url, alt_text: form.name || file.name, path: url, colourIndex: null };
+      } catch {
+        return null;
+      }
     }));
     const successful = uploaded.filter((u): u is NonNullable<typeof u> => u !== null);
     if (successful.length > 0) setImages(prev => [...prev, ...successful].slice(0, MAX_IMAGES));
+    const failedCount = selected.length - successful.length;
+    if (failedCount > 0) {
+      toast(`${failedCount} photo${failedCount !== 1 ? 's' : ''} failed to upload. Please try ${failedCount !== 1 ? 'them' : 'it'} again.`, 'error');
+    }
+    if (files.length > selected.length) {
+      toast(`Only ${selected.length} more photo${selected.length !== 1 ? 's' : ''} fitted — the limit is ${MAX_IMAGES} per product.`, 'error');
+    }
     setUploadingImage(false);
+    // Let the same file be chosen again after a failure.
+    e.target.value = '';
   };
 
   const removeImage = async (index: number) => {
     const img = images[index];
     if (img?.path) {
-      await supabaseAuth.storage.from('product-image').remove([img.path]);
+      await removeImageByUrl(supabaseAuth, img.url);
     }
     setImages(prev => prev.filter((_, i) => i !== index));
   };
@@ -144,14 +155,26 @@ export default function NewProductPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
+    // One create per page visit: ignore repeat presses while a save is in
+    // flight or after the product exists.
+    if (submittingRef.current || createdId !== null) return;
     setError('');
 
     if (!form.category_id) {
       setError('Please select a category before saving.');
-      setLoading(false);
       return;
     }
+    const price = parseFloat(form.price);
+    if (!Number.isFinite(price) || price < 0) {
+      setError('Please enter a valid price.');
+      return;
+    }
+    if (uploadingImage) {
+      setError('Photos are still uploading. Please wait for them to finish, then save.');
+      return;
+    }
+    submittingRef.current = true;
+    setLoading(true);
 
     // Flatten to [{ size, quantity, colourIndex }] — colourIndex maps into the
     // `colours` array posted below (null when the product has no colourways).
@@ -163,13 +186,15 @@ export default function NewProductPage() {
 
     const slug = form.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
-    const res = await fetch('/api/admin/products', {
+    let res: Response;
+    try {
+      res = await fetch('/api/admin/products', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         product: {
           name: form.name, slug,
-          price: parseFloat(form.price),
+          price,
           discount: parseInt(form.discount) || 0,
           sizes: DEFAULT_SIZES,
           category_id: form.category_id ? parseInt(form.category_id) : null,
@@ -189,26 +214,37 @@ export default function NewProductPage() {
         sizeInventory: flatInventory,
         colours: hasColours ? pendingColours : [],
       }),
-    });
-
-    const result = await res.json().catch(() => ({ error: 'Unknown error' }));
-
-    if (!res.ok) {
-      // If the product itself failed (no id returned), clean up uploaded images.
-      if (!result.id) {
-        const paths = images.map(i => i.path).filter(Boolean);
-        if (paths.length > 0) {
-          await supabaseAuth.storage.from('product-image').remove(paths);
-        }
-      }
-      setError(result.error || 'Failed to create product.');
+      });
+    } catch {
+      // The request may or may not have reached the server, so don't guess.
+      setError('Could not reach the server. Check the Products list before trying again — the product may already have been saved. Your photos are still here.');
+      submittingRef.current = false;
       setLoading(false);
       return;
     }
 
-    setSuccess('Product created!');
+    const result = await res.json().catch(() => ({ error: 'Unknown error' }));
+
+    if (result.id) {
+      // The product row exists (fully, or with a part that failed). Either
+      // way it must not be created again: keep Save disabled and move to the
+      // edit page, where anything missing can be added.
+      setCreatedId(result.id);
+      if (res.ok) {
+        setSuccess('Product created! Opening it now…');
+      } else {
+        setError(`${result.error || 'Part of the product could not be saved.'} The product itself was created. Opening it so you can finish it there…`);
+      }
+      setLoading(false);
+      setTimeout(() => router.push(`/admin/products/${result.id}`), res.ok ? 1500 : 5000);
+      return;
+    }
+
+    // Nothing was created. Uploaded photos are kept on purpose so pressing
+    // Save again works without re-uploading.
+    setError(result.error || 'Failed to create product.');
+    submittingRef.current = false;
     setLoading(false);
-    setTimeout(() => router.push(`/admin/products/${result.id}`), 2500);
   };
 
   const totalStock = activeSizes.reduce((sum, s) => sum + s.quantity, 0);
@@ -488,8 +524,8 @@ export default function NewProductPage() {
           {success && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{success}</p>}
 
           <div style={{ display: 'flex', gap: '1rem' }}>
-            <button type="submit" disabled={loading} style={{ flex: 1, padding: '1.1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.18em', textTransform: 'uppercase', border: 'none', cursor: 'pointer', opacity: loading ? 0.7 : 1 }}>
-              {loading ? 'Saving...' : 'Save Product'}
+            <button type="submit" disabled={loading || createdId !== null} style={{ flex: 1, padding: '1.1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.18em', textTransform: 'uppercase', border: 'none', cursor: loading || createdId !== null ? 'default' : 'pointer', opacity: loading || createdId !== null ? 0.7 : 1 }}>
+              {loading ? 'Saving...' : createdId !== null ? 'Saved' : 'Save Product'}
             </button>
             <Link href="/admin" style={{ padding: '1.1rem 2rem', border: '1px solid #E8DDD3', color: '#2C2C2C', fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.15em', textTransform: 'uppercase', textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
               Cancel

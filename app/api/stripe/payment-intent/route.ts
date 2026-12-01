@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
-import { priceOrder, savePendingOrder, type Shipping } from '../../../../lib/orders-server';
+import { priceOrder, savePendingOrder, stripeEnabled, STRIPE_DISABLED_BODY, type Shipping } from '../../../../lib/orders-server';
 import { validateDiscountCode } from '../../../../lib/discounts';
 import { getSessionUserId } from '../../../../lib/admin-server';
 
@@ -12,6 +12,9 @@ import { getSessionUserId } from '../../../../lib/admin-server';
 // `code` so a broken deploy is never a mystery (e.g. a missing env var used to
 // surface only as the generic "Could not start payment").
 export async function POST(req: NextRequest) {
+  // Not offered at checkout — closed unless explicitly switched on.
+  if (!stripeEnabled()) return NextResponse.json(STRIPE_DISABLED_BODY, { status: 410 });
+
   // Fail fast, and loudly in the logs, when server config is missing.
   const missing: string[] = [];
   if (!process.env.STRIPE_SECRET_KEY) missing.push('STRIPE_SECRET_KEY');

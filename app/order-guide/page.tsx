@@ -58,7 +58,7 @@ export default function OrderGuidePage() {
         <div style={{ marginBottom: '5rem' }}>
           <h2 style={sectionHeading}>Size Guide</h2>
           <p style={bodyText}>
-            All our pieces are designed with a relaxed, inclusive fit. We recommend measuring yourself and comparing to the chart below. Measurements are in inches. If you're between sizes, size up — or reach out for a custom fit.
+            All our pieces are designed with a relaxed, inclusive fit. We recommend measuring yourself and comparing to the chart below. Measurements are in inches. If you&apos;re between sizes, size up — or reach out for a custom fit.
           </p>
 
           <div style={{ overflowX: 'auto', marginTop: '2rem' }}>

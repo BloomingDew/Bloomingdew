@@ -2,30 +2,23 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { useState, useEffect } from 'react';
 
-export default function AboutPage() {
-  const [aboutImage, setAboutImage] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch('/api/about-image')
-      .then(r => r.json())
-      .then(({ url }) => setAboutImage(url ?? null))
-      .catch(() => {});
-  }, []);
+// The portrait URL is read on the server (app/about/page.tsx) and passed in,
+// so the image is in the HTML instead of appearing after a client fetch.
+export default function AboutPage({ aboutImage }: { aboutImage: string | null }) {
 
   return (
     <div>
 
       {/* Hero */}
       <section style={{
-        height: '60vh',
+        minHeight: 'min(60svh, 560px)',
         background: 'linear-gradient(135deg, #E8DDD3 0%, #D4C4B5 60%, #C9A882 100%)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         textAlign: 'center',
-        padding: '2rem',
+        padding: 'clamp(3rem, 8vw, 5rem) var(--gutter)',
       }}>
         <div>
           <p style={{
@@ -51,13 +44,13 @@ export default function AboutPage() {
       </section>
 
       {/* Story section */}
-      <section style={{ padding: '7rem 2rem' }}>
+      <section style={{ padding: 'var(--section-y) var(--gutter)' }}>
         <div style={{
           maxWidth: '1100px',
           margin: '0 auto',
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: '6rem',
+          gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+          gap: 'clamp(2.5rem, 7vw, 6rem)',
           alignItems: 'center',
         }} className="about-grid">
 
@@ -68,7 +61,8 @@ export default function AboutPage() {
                 src={aboutImage}
                 alt="The woman behind Bloomingdew"
                 fill
-                sizes="(max-width: 768px) 100vw, 550px"
+                // One column on a phone, half of the 1100px column above it.
+                sizes="(max-width: 768px) 100vw, 520px"
                 style={{ objectFit: 'cover' }}
               />
             )}
@@ -108,7 +102,7 @@ export default function AboutPage() {
       </section>
 
       {/* Values strip */}
-      <section style={{ backgroundColor: '#FAF7F4', padding: '5rem 2rem', borderTop: '1px solid #E8DDD3', borderBottom: '1px solid #E8DDD3' }}>
+      <section style={{ backgroundColor: '#FAF7F4', padding: 'clamp(3rem, 7vw, 5rem) var(--gutter)', borderTop: '1px solid #E8DDD3', borderBottom: '1px solid #E8DDD3' }}>
         <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
           <h2 style={{
             fontFamily: "'Playfair Display', serif",
@@ -116,7 +110,7 @@ export default function AboutPage() {
             fontWeight: 500,
             color: '#2C2C2C',
             textAlign: 'center',
-            marginBottom: '4rem',
+            marginBottom: 'clamp(2.5rem, 6vw, 4rem)',
           }}>
             What we stand for
           </h2>
@@ -165,7 +159,7 @@ export default function AboutPage() {
 
       {/* CTA */}
       <section style={{
-        padding: '7rem 2rem',
+        padding: 'var(--section-y) var(--gutter)',
         textAlign: 'center',
         backgroundColor: '#2C2C2C',
       }}>
@@ -190,10 +184,12 @@ export default function AboutPage() {
           Shop the collection.
         </h2>
         <Link href="/shop" style={{
-          display: 'inline-block',
+          display: 'inline-flex',
+          alignItems: 'center',
+          minHeight: '52px',
           backgroundColor: '#C9A882',
           color: '#2C2C2C',
-          padding: '1rem 3rem',
+          padding: '0 3rem',
           fontFamily: "'Jost', sans-serif",
           fontSize: '0.78rem',
           letterSpacing: '0.18em',
@@ -206,7 +202,7 @@ export default function AboutPage() {
 
       <style>{`
         @media (max-width: 768px) {
-          .about-grid { grid-template-columns: 1fr !important; gap: 3rem !important; }
+          .about-grid { grid-template-columns: minmax(0, 1fr) !important; }
         }
       `}</style>
     </div>

@@ -60,6 +60,7 @@ export default function PhoneInput({
   inputStyle,
   required,
   placeholder = '801 234 5678',
+  id,
 }: {
   value: string;
   onChange: (fullNumber: string) => void;
@@ -67,6 +68,8 @@ export default function PhoneInput({
   inputStyle?: React.CSSProperties;
   required?: boolean;
   placeholder?: string;
+  /** Ties the number field to its <label htmlFor>. */
+  id?: string;
 }) {
   const { dialCode, rest } = useMemo(
     () => splitPhone(value, defaultDialCode),
@@ -108,8 +111,10 @@ export default function PhoneInput({
         ))}
       </select>
       <input
+        id={id}
         type="tel"
         inputMode="tel"
+        autoComplete="tel-national"
         required={required}
         value={rest}
         onChange={e => emit(dialCode, e.target.value)}
