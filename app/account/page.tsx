@@ -12,7 +12,9 @@ type Order = {
   created_at: string;
   status: string;
   total: number;
-  items: { name: string; size: string; quantity: number; price: string }[];
+  items: { name: string; size: string; quantity: number; price: string; colour?: string | null; colourName?: string | null }[];
+  tracking_number?: string | null;
+  tracking_url?: string | null;
 };
 
 type Address = {
@@ -58,7 +60,7 @@ function AccountPageInner() {
 
   useEffect(() => {
     if (!user) return;
-    supabase.from('orders').select('id, created_at, status, total, items').eq('user_id', user.id).order('created_at', { ascending: false })
+    supabase.from('orders').select('id, created_at, status, total, items, tracking_number, tracking_url').eq('user_id', user.id).order('created_at', { ascending: false })
       .then(({ data }) => setOrders(data || []));
     supabase.from('addresses').select('*').eq('user_id', user.id).order('is_default', { ascending: false })
       .then(({ data }) => setAddresses(data || []));
@@ -115,8 +117,23 @@ function AccountPageInner() {
     </div>
   );
 
+  // What the customer should read, not the internal status name. "Paid" told
+  // them nothing about where their order was.
+  const STATUS_LABELS: Record<string, string> = {
+    pending: 'Awaiting payment',
+    paid: 'Being prepared',
+    in_production: 'Being made',
+    shipped: 'On its way',
+    delivered: 'Delivered',
+    cancelled: 'Cancelled',
+  };
+  const money = (n: number) =>
+    n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  const safeTrackingUrl = (url?: string | null) => (url && /^https?:\/\//i.test(url) ? url : null);
+
   const STATUS_COLORS: Record<string, { bg: string; color: string }> = {
     pending: { bg: '#FFF3E0', color: '#E65100' },
+    paid: { bg: '#FFF3E0', color: '#E65100' },
     in_production: { bg: '#E3F2FD', color: '#1565C0' },
     shipped: { bg: '#F3E5F5', color: '#6A1B9A' },
     delivered: { bg: '#E8F5E9', color: '#2E7D32' },
@@ -198,10 +215,10 @@ function AccountPageInner() {
                         backgroundColor: STATUS_COLORS[order.status]?.bg || '#F5F5F5',
                         color: STATUS_COLORS[order.status]?.color || '#9A8F87',
                       }}>
-                        {order.status?.replace('_', ' ')}
+                        {STATUS_LABELS[order.status] || order.status?.replace('_', ' ')}
                       </span>
                       <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.9rem', fontWeight: 500, color: '#2C2C2C', fontVariantNumeric: 'tabular-nums' }}>
-                        ${(Number(order.total) || 0).toFixed(2)}
+                        {money(Number(order.total) || 0)}
                       </p>
                     </div>
                   </div>
@@ -209,9 +226,23 @@ function AccountPageInner() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingTop: '1rem', borderTop: '1px solid #F5F5F5' }}>
                       {order.items.map((item, i) => (
                         <p key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#5C5450' }}>
-                          <span className="wrap-anywhere">{item.name}</span> — Size {item.size} × {item.quantity}
+                          <span className="wrap-anywhere">{item.name}</span>
+                          {(item.colourName || item.colour) ? ` — ${item.colourName || item.colour}` : ''} — Size {item.size} × {item.quantity}
                         </p>
                       ))}
+                      {(order.tracking_number || safeTrackingUrl(order.tracking_url)) && (
+                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', marginTop: '0.35rem' }}>
+                          Tracking{order.tracking_number ? `: ${order.tracking_number}` : ''}
+                          {safeTrackingUrl(order.tracking_url) && (
+                            <>
+                              {' '}
+                              <a href={safeTrackingUrl(order.tracking_url)!} target="_blank" rel="noopener noreferrer" style={{ color: '#2C2C2C', textDecoration: 'underline', textUnderlineOffset: '3px' }}>
+                                Track this order
+                              </a>
+                            </>
+                          )}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -234,6 +265,7 @@ function AccountPageInner() {
               </div>
               {[
                 { label: 'Name', value: `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || '—' },
+                { label: 'Email', value: user?.email || '—' },
                 { label: 'Phone', value: profile?.phone || '—' },
                 { label: 'Birthday', value: profile?.birthday ? new Date(profile.birthday).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—' },
               ].map(({ label, value }) => (

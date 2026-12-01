@@ -63,7 +63,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const fetchProfile = async (userId: string) => {
-    const { data } = await supabase.from('profiles').select('first_name, last_name, phone, birthday').eq('id', userId).single();
+    const { data } = await supabase.from('profiles').select('first_name, last_name, phone, birthday').eq('id', userId).maybeSingle();
     setProfile(data ?? null);
   };
 
@@ -71,7 +71,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     const { data, error } = await supabase.auth.signUp({ email, password });
     if (error) return { error: error.message };
     if (data.user) {
-      await supabase.from('profiles').insert({ id: data.user.id, first_name: firstName, last_name: lastName });
+      await supabase.from('profiles').upsert({ id: data.user.id, first_name: firstName, last_name: lastName }, { onConflict: 'id' });
     }
     if (!data.session) {
       // Not a failure — the account was created and needs email confirmation.
@@ -91,8 +91,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const updateProfile = async (data: Partial<Profile>) => {
     if (!user) return { error: 'Not logged in' };
-    const { error } = await supabase.from('profiles').update(data).eq('id', user.id);
-    if (!error) setProfile(prev => ({ ...prev!, ...data }));
+    // Upsert, not update: accounts created before profiles were written at
+    // sign-up have no row, and an update against nothing reports success while
+    // saving nothing.
+    const { error } = await supabase.from('profiles').upsert({ id: user.id, ...data }, { onConflict: 'id' });
+    if (!error) setProfile(prev => ({ ...(prev ?? {}), ...data } as Profile));
     return { error: error?.message ?? null };
   };
 
