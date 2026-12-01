@@ -21,6 +21,8 @@ type Props = {
   instant?: boolean;
   /** Changes when the panel shows a different record: scrolls back to the top. */
   contentKey?: string | null;
+  /** A dialog is open on top: stay visible, but hand over Escape and focus. */
+  suspended?: boolean;
   children: ReactNode;
 };
 
@@ -29,7 +31,7 @@ type Props = {
 // opened it. The surface stays mounted when closed so it can slide back out;
 // `inert` keeps it out of reach until it is opened again.
 export default function SlideOver({
-  open, onClose, title, headerActions, footer, variant = 'panel', instant = false, contentKey, children,
+  open, onClose, title, headerActions, footer, variant = 'panel', instant = false, contentKey, suspended = false, children,
 }: Props) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -40,12 +42,12 @@ export default function SlideOver({
     if (open && bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [open, contentKey]);
 
-  useOverlay(open, () => onClose(true), surfaceRef, surfaceRef);
+  useOverlay(open && !suspended, () => onClose(true), surfaceRef, surfaceRef);
 
   const isSheet = variant === 'sheet';
 
   return (
-    <div className="adm-overlay" data-open={open} data-instant={instant} inert={!open}>
+    <div className="adm-overlay" data-open={open} data-instant={instant} inert={!open || suspended}>
       <div className="adm-overlay-backdrop" onClick={() => onClose(false)} aria-hidden="true" />
       <div
         ref={surfaceRef}

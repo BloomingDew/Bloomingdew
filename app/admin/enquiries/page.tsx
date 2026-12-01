@@ -1,9 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { getSession, supabaseAuth } from '../../../lib/supabase-admin';
 import { toast } from '../../../components/Toast';
+import { useAdminCounts } from '../../../components/admin/AdminShell';
+import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
+import SlideOver from '../../../components/admin/SlideOver';
+import Icon from '../../../components/admin/icons';
 
 type Enquiry = {
   id: string;
@@ -21,28 +25,63 @@ type Enquiry = {
   created_at: string;
 };
 
-type EnquiryFilter = 'all' | 'contact' | 'custom' | 'made-to-order' | 'newsletter';
-
-// How each enquiry type is named and coloured. The unit is what the form that
-// creates it asks for: the custom form collects centimetres, the made-to-order
-// form collects inches.
-const TYPE_INFO: Record<string, { label: string; filterLabel: string; bg: string; color: string; unit?: string }> = {
-  contact: { label: 'Contact', filterLabel: 'Contact', bg: '#F3E5F5', color: '#6A1B9A' },
-  custom: { label: 'Custom Order', filterLabel: 'Custom Orders', bg: '#E3F2FD', color: '#1565C0', unit: 'cm' },
-  'made-to-order': { label: 'Made to Order', filterLabel: 'Made to Order', bg: '#E0F2F1', color: '#00695C', unit: 'in' },
-  newsletter: { label: 'Newsletter', filterLabel: 'Newsletter', bg: '#F5F5F5', color: '#757575' },
+// How each enquiry type is named. The unit is what the form that creates it
+// asks for: the custom form collects centimetres, the made-to-order form
+// collects inches. Anything unrecognised is treated as a plain message.
+const TYPE_INFO: Record<string, { label: string; unit?: string }> = {
+  contact: { label: 'Message' },
+  custom: { label: 'Custom order', unit: 'cm' },
+  'made-to-order': { label: 'Made to order', unit: 'in' },
 };
-const typeInfo = (type: string) => TYPE_INFO[type] || TYPE_INFO.contact;
-const FILTERS: EnquiryFilter[] = ['all', 'contact', 'custom', 'made-to-order', 'newsletter'];
+const kindOf = (type: string) => (TYPE_INFO[type] ? type : 'contact');
+const typeInfo = (type: string) => TYPE_INFO[kindOf(type)];
+
+type Filter = 'all' | 'contact' | 'custom' | 'made-to-order' | 'archived';
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'contact', label: 'Messages' },
+  { key: 'custom', label: 'Custom' },
+  { key: 'made-to-order', label: 'Made to order' },
+  { key: 'archived', label: 'Archived' },
+];
+
+const STATUS: Record<string, { label: string; tone: string }> = {
+  unread: { label: 'Unread', tone: 'attention' },
+  read: { label: 'Read', tone: 'waiting' },
+  replied: { label: 'Replied', tone: 'good' },
+  accepted: { label: 'Accepted', tone: 'progress' },
+  archived: { label: 'Archived', tone: 'waiting' },
+};
+const StatusPill = ({ status }: { status: string }) => (
+  <span className="adm-pill" data-tone={STATUS[status]?.tone ?? 'waiting'}>{STATUS[status]?.label ?? status}</span>
+);
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+const nameOf = (e: Enquiry) => `${e.first_name || ''} ${e.last_name || ''}`.trim() || e.email || 'No name given';
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const longDate = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 export default function EnquiriesPage() {
+  // useSearchParams (?status=unread from Today, ?view=subscribers) needs a Suspense boundary.
+  return (
+    <Suspense fallback={<div className="adm-page"><PageHeader title="Enquiries" /></div>}>
+      <EnquiriesScreen />
+    </Suspense>
+  );
+}
+
+function EnquiriesScreen() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const { refresh: refreshCounts } = useAdminCounts();
+  const view = searchParams.get('view') === 'subscribers' ? 'subscribers' : 'enquiries';
+  const unreadOnly = searchParams.get('status') === 'unread';
+
   const [enquiries, setEnquiries] = useState<Enquiry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [filter, setFilter] = useState<EnquiryFilter>('all');
+  const [filter, setFilter] = useState<Filter>('all');
   const [loadError, setLoadError] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replySubject, setReplySubject] = useState('');
@@ -50,6 +89,11 @@ export default function EnquiriesPage() {
   const [replyError, setReplyError] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
   const [replySent, setReplySent] = useState<string | null>(null);
+  // Detail panel. The id stays after closing so the panel keeps its content
+  // while it slides away.
+  const [panelId, setPanelId] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelInstant, setPanelInstant] = useState(false);
 
   const openReply = (enquiry: Enquiry) => {
     setReplyingTo(enquiry.id);
@@ -70,10 +114,10 @@ export default function EnquiriesPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enquiryId, subject: replySubject, message: replyMessage }),
-    });
+    }).catch(() => null);
     setSendingReply(false);
-    if (!res.ok) {
-      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
+    if (!res || !res.ok) {
+      const { error } = res ? await res.json().catch(() => ({ error: 'Unknown error' })) : { error: 'Could not reach the server. The reply was not sent.' };
       setReplyError(error || 'Failed to send.');
       return;
     }
@@ -86,14 +130,10 @@ export default function EnquiriesPage() {
       return;
     }
     setEnquiries(prev => prev.map(e => e.id === enquiryId ? { ...e, status: 'replied' } : e));
+    refreshCounts();
   };
 
-  useEffect(() => {
-    getSession().then(s => { if (!s) router.push('/admin/login'); });
-    fetchEnquiries();
-  }, []);
-
-  const fetchEnquiries = async () => {
+  const fetchEnquiries = useCallback(async () => {
     // Page through with .range(): a plain select stops at 1000 rows.
     const all: Enquiry[] = [];
     const PAGE = 1000;
@@ -108,7 +148,14 @@ export default function EnquiriesPage() {
     setEnquiries(all);
     setLoadError(failed ? `Could not load enquiries: ${failed}` : '');
     setLoading(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    getSession().then(s => {
+      if (!s) { router.push('/admin/login'); return; }
+      fetchEnquiries();
+    });
+  }, [router, fetchEnquiries]);
 
   // Every status button goes through here. The list only changes once the
   // database confirms a row was updated — an RLS refusal comes back as "no
@@ -127,305 +174,318 @@ export default function EnquiriesPage() {
       return false;
     }
     setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status } : e));
+    // Keep the unread badge in the menu in step.
+    refreshCounts();
     return true;
   };
 
-  const markRead = (id: string) => setStatus(id, 'read');
-  const markUnread = (id: string) => setStatus(id, 'unread');
-  const markReplied = (id: string) => setStatus(id, 'replied');
-  const markAccepted = (id: string) => setStatus(id, 'accepted');
-
-  const archiveEnquiry = async (id: string) => {
-    if (await setStatus(id, 'archived')) setExpanded(null);
+  const openPanel = (id: string, viaKeyboard: boolean) => {
+    if (id !== panelId) { setReplyingTo(null); setReplySent(null); }
+    setPanelInstant(viaKeyboard);
+    setPanelId(id);
+    setPanelOpen(true);
+  };
+  const closePanel = (viaKeyboard: boolean) => {
+    setPanelInstant(viaKeyboard);
+    setPanelOpen(false);
   };
 
-  const searchLower = search.toLowerCase();
-  const filtered = enquiries.filter(e => {
-    if (!showArchived && e.status === 'archived') return false;
-    if (filter !== 'all' && (TYPE_INFO[e.type] ? e.type : 'contact') !== filter) return false;
-    if (search) {
+  const archiveEnquiry = async (id: string) => {
+    if (await setStatus(id, 'archived')) closePanel(false);
+  };
+
+  // Newsletter sign-ups are not messages: they live under Subscribers.
+  const messages = enquiries.filter(e => e.type !== 'newsletter');
+  const signups = enquiries.filter(e => e.type === 'newsletter');
+  // One row per address. Rows arrive newest first, so a repeat sign-up is
+  // overwritten by the earlier one: the date shown is when they first joined.
+  const subscribers = [...new Map(
+    signups.map(e => [(e.email || '').trim().toLowerCase(), e] as const),
+  ).values()].filter(e => (e.email || '').trim());
+
+  const inFilter = (e: Enquiry, f: Filter) =>
+    f === 'archived' ? e.status === 'archived'
+      : e.status !== 'archived' && (f === 'all' || kindOf(e.type) === f);
+
+  const searchLower = search.trim().toLowerCase();
+  const filtered = messages.filter(e => {
+    if (!inFilter(e, filter)) return false;
+    if (unreadOnly && e.status !== 'unread') return false;
+    if (searchLower) {
       const fullName = `${e.first_name} ${e.last_name}`.toLowerCase();
       if (!fullName.includes(searchLower) && !(e.email || '').toLowerCase().includes(searchLower)) return false;
     }
     return true;
   });
 
-  // Newsletter sign-ups need no reply, so they don't count as unread messages.
-  const unread = enquiries.filter(e => e.status === 'unread' && e.type !== 'newsletter').length;
-  const subscribers = enquiries.filter(e => e.type === 'newsletter').length;
-  const accepted = enquiries.filter(e => e.status === 'accepted').length;
+  const unread = messages.filter(e => e.status === 'unread').length;
+  const accepted = messages.filter(e => e.status === 'accepted').length;
+
+  const go = (params: { view?: string; status?: string }) => {
+    const q = new URLSearchParams();
+    if (params.view) q.set('view', params.view);
+    if (params.status) q.set('status', params.status);
+    const qs = q.toString();
+    router.replace(qs ? `/admin/enquiries?${qs}` : '/admin/enquiries', { scroll: false });
+  };
+
+  const panelEnquiry = messages.find(e => e.id === panelId) ?? null;
 
   return (
-    <div>
-      <div className="adm-legacy" style={{ maxWidth: '1000px' }}>
+    <div className="adm-page">
+      <PageHeader
+        title="Enquiries"
+        subtitle={loading ? undefined : [
+          unread > 0 ? `${unread} unread ${plural(unread, 'message', 'messages')}` : 'No unread messages',
+          accepted > 0 ? `${accepted} accepted ${plural(accepted, 'order', 'orders')}` : '',
+        ].filter(Boolean).join(' · ')}
+      >
+        {view === 'subscribers' && subscribers.length > 0 && (
+          <a href="/api/admin/enquiries/subscribers-export" className="adm-btn adm-btn--secondary">
+            <Icon name="download" size={18} />
+            Export CSV
+          </a>
+        )}
+      </PageHeader>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-          <div>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>Enquiries</h2>
-            <div style={{ display: 'flex', gap: '1rem', marginTop: '0.3rem', flexWrap: 'wrap' }}>
-              {unread > 0 && (
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#E65100' }}>
-                  {unread} unread message{unread !== 1 ? 's' : ''}
-                </p>
-              )}
-              {accepted > 0 && (
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#1565C0' }}>
-                  {accepted} accepted order{accepted !== 1 ? 's' : ''}
-                </p>
-              )}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+      <div className="adm-chips" role="group" aria-label="What to show">
+        <button type="button" className="adm-chip" aria-pressed={view === 'enquiries'} onClick={() => go({})}>
+          Enquiries
+          {!loading && <span className="adm-chip-count">{messages.filter(e => e.status !== 'archived').length}</span>}
+        </button>
+        <button type="button" className="adm-chip" aria-pressed={view === 'subscribers'} onClick={() => go({ view: 'subscribers' })}>
+          Subscribers
+          {!loading && <span className="adm-chip-count">{subscribers.length}</span>}
+        </button>
+      </div>
+
+      {loadError && <Notice tone="error">{loadError}</Notice>}
+
+      {view === 'subscribers' ? (
+        <div className="adm-table-wrap">
+          {loading ? <SkeletonRows rows={6} /> : subscribers.length === 0 ? (
+            <EmptyState title="No subscribers yet">People who sign up to the newsletter on the site appear here.</EmptyState>
+          ) : (
+            <table className="adm-table adm-table--static adm-table--stack">
+              <thead>
+                <tr><th>Email</th><th style={{ width: '200px' }}>Signed up</th></tr>
+              </thead>
+              <tbody>
+                {subscribers.map(s => (
+                  <tr key={s.id}>
+                    <td className="adm-td-main"><span className="adm-wrap">{s.email}</span></td>
+                    <td data-label="Signed up" className="adm-num">
+                      {new Date(s.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="adm-chips" role="group" aria-label="Filter enquiries">
             {FILTERS.map(f => (
-              <button key={f} onClick={() => setFilter(f)} style={{
-                padding: '0.4rem 1rem', border: '1px solid', cursor: 'pointer',
-                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'capitalize',
-                borderColor: filter === f ? '#2C2C2C' : '#E8DDD3',
-                backgroundColor: filter === f ? '#2C2C2C' : '#FFFFFF',
-                color: filter === f ? '#FAF7F4' : '#2C2C2C',
-              }}>
-                {f === 'all' ? 'All' : f === 'newsletter' ? `Newsletter (${subscribers})` : TYPE_INFO[f].filterLabel}
+              <button key={f.key} type="button" className="adm-chip" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>
+                {f.label}
+                {!loading && <span className="adm-chip-count">{messages.filter(e => inFilter(e, f.key)).length}</span>}
               </button>
             ))}
-            <button onClick={() => setShowArchived(v => !v)} style={{
-              padding: '0.4rem 1rem', border: '1px solid', cursor: 'pointer',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em',
-              borderColor: showArchived ? '#9A8F87' : '#E8DDD3',
-              backgroundColor: showArchived ? '#9A8F87' : '#FFFFFF',
-              color: showArchived ? '#FAF7F4' : '#9A8F87',
-            }}>
-              {showArchived ? 'Hide Archived' : 'Show Archived'}
+          </div>
+
+          <div className="adm-toolbar">
+            <div className="adm-search">
+              <input
+                type="search"
+                className="adm-input"
+                placeholder="Search by name or email"
+                aria-label="Search enquiries by name or email"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                enterKeyHint="search"
+              />
+            </div>
+            <button type="button" className="adm-chip" aria-pressed={unreadOnly} onClick={() => go(unreadOnly ? {} : { status: 'unread' })}>
+              Unread only
+              {!loading && <span className="adm-chip-count">{unread}</span>}
             </button>
           </div>
-        </div>
 
-        {/* Search */}
-        <div style={{ marginBottom: '1.25rem' }}>
-          <input
-            type="text"
-            placeholder="Search by name or email…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            style={{
-              width: '100%', padding: '0.6rem 1rem', border: '1px solid #E8DDD3',
-              fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C',
-              outline: 'none', backgroundColor: '#FFFFFF', boxSizing: 'border-box',
-            }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          {loadError && (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B' }}>{loadError}</p>
-          )}
-          {loading ? (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading...</p>
-          ) : filtered.length === 0 ? (
-            <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '4rem', textAlign: 'center' }}>
-              <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>No enquiries yet</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>Messages from the contact and custom order forms will appear here.</p>
-            </div>
-          ) : filtered.map(enquiry => (
-            <div key={enquiry.id} style={{
-              backgroundColor: '#FFFFFF',
-              border: `1px solid ${enquiry.status === 'unread' ? '#C9A882' : '#E8DDD3'}`,
-              borderLeft: `4px solid ${enquiry.status === 'unread' ? '#C9A882' : enquiry.status === 'accepted' ? '#1565C0' : enquiry.status === 'replied' ? '#2E7D32' : enquiry.status === 'archived' ? '#BDBDBD' : '#E8DDD3'}`,
-              opacity: enquiry.status === 'archived' ? 0.7 : 1,
-            }}>
-              {/* Header — toggle only, no auto-mark-read */}
-              <div style={{ padding: '1.2rem 1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', flexWrap: 'wrap', gap: '1rem' }}
-                onClick={() => setExpanded(expanded === enquiry.id ? null : enquiry.id)}>
-                <div style={{ display: 'flex', gap: '2rem', alignItems: 'center', flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
-                  <div style={{ flexShrink: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.2rem' }}>
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500, color: '#2C2C2C' }}>
-                        {enquiry.first_name} {enquiry.last_name}
-                      </p>
-                      <span style={{
-                        padding: '0.15rem 0.5rem', fontSize: '0.62rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                        fontFamily: "'Jost', sans-serif", flexShrink: 0,
-                        backgroundColor: typeInfo(enquiry.type).bg,
-                        color: typeInfo(enquiry.type).color,
-                      }}>
-                        {typeInfo(enquiry.type).label}
-                      </span>
-                    </div>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{enquiry.email}</p>
-                  </div>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#5C5450', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, maxWidth: '300px' }}>
-                    {enquiry.subject || enquiry.occasion || enquiry.message?.slice(0, 60)}
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexShrink: 0 }}>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87' }}>
-                    {new Date(enquiry.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                  </p>
-                  <span style={{
-                    padding: '0.2rem 0.6rem', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                    fontFamily: "'Jost', sans-serif",
-                    backgroundColor: enquiry.status === 'unread' ? '#FFF3E0' : enquiry.status === 'accepted' ? '#E3F2FD' : enquiry.status === 'replied' ? '#E8F5E9' : enquiry.status === 'archived' ? '#F5F5F5' : '#F5F5F5',
-                    color: enquiry.status === 'unread' ? '#E65100' : enquiry.status === 'accepted' ? '#1565C0' : enquiry.status === 'replied' ? '#2E7D32' : '#9A8F87',
-                  }}>
-                    {enquiry.status}
-                  </span>
-                  <span style={{ color: '#9A8F87', fontSize: '0.8rem' }}>{expanded === enquiry.id ? '▲' : '▼'}</span>
-                </div>
-              </div>
-
-              {/* Expanded */}
-              {expanded === enquiry.id && (
-                <div style={{ borderTop: '1px solid #E8DDD3', padding: '1.5rem' }}>
-                  {(() => {
-                    // Shown for any enquiry that carries measurements (custom
-                    // and made-to-order), with the unit its form collects.
-                    const unit = typeInfo(enquiry.type).unit;
-                    const measurements = enquiry.measurements && typeof enquiry.measurements === 'object'
-                      ? Object.entries(enquiry.measurements).filter(([, v]) => typeof v === 'string' || typeof v === 'number').filter(([, v]) => String(v).trim())
-                      : [];
-                    const showMeasurements = !!unit && measurements.length > 0;
-                    return (
-                  <div style={{ display: 'grid', gridTemplateColumns: showMeasurements ? '1fr 1fr' : '1fr', gap: '2rem' }}>
-                    <div>
-                      {enquiry.subject && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>Subject: {enquiry.subject}</p>}
-                      {enquiry.occasion && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>{enquiry.type === 'made-to-order' ? 'Size' : 'Occasion'}: {enquiry.occasion}</p>}
-                      {enquiry.budget && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginBottom: '0.75rem' }}>Budget: {enquiry.budget}</p>}
-                      {enquiry.phone && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginBottom: '0.75rem' }}>Phone: {enquiry.phone}</p>}
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#2C2C2C', lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>{enquiry.message}</p>
-                    </div>
-
-                    {showMeasurements && (
-                      <div>
-                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>
-                          Measurements ({unit === 'in' ? 'inches' : 'cm'})
-                        </p>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                          {measurements.map(([key, value]) => (
-                            <div key={key} style={{ padding: '0.5rem', backgroundColor: '#F5F5F5' }}>
-                              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', textTransform: 'capitalize', color: '#9A8F87', marginBottom: '0.2rem' }}>{key}</p>
-                              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{String(value)} {unit}</p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                    );
-                  })()}
-
-                  {/* In-admin reply */}
-                  {replyingTo === enquiry.id ? (
-                    <div style={{ marginTop: '1.5rem', border: '1px solid #E8DDD3', padding: '1.2rem', backgroundColor: '#FAFAFA' }}>
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.75rem' }}>
-                        Reply to {enquiry.email}
-                      </p>
-                      <input
-                        value={replySubject}
-                        onChange={e => setReplySubject(e.target.value)}
-                        placeholder="Subject"
-                        style={{ width: '100%', padding: '0.6rem 0.75rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', outline: 'none', marginBottom: '0.6rem', boxSizing: 'border-box' }}
-                      />
-                      <textarea
-                        value={replyMessage}
-                        onChange={e => setReplyMessage(e.target.value)}
-                        placeholder="Write your reply..."
-                        style={{ width: '100%', minHeight: '120px', padding: '0.75rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', outline: 'none', resize: 'vertical', boxSizing: 'border-box' }}
-                      />
-                      {replyError && (
-                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#C62828', marginTop: '0.5rem' }}>{replyError}</p>
-                      )}
-                      <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.9rem' }}>
-                        <button onClick={() => sendReply(enquiry.id)} disabled={sendingReply} style={{
-                          padding: '0.6rem 1.5rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                          fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em',
-                          textTransform: 'uppercase', cursor: sendingReply ? 'default' : 'pointer', opacity: sendingReply ? 0.6 : 1,
-                        }}>
-                          {sendingReply ? 'Sending…' : 'Send Reply'}
+          <div className="adm-table-wrap">
+            {loading ? <SkeletonRows rows={6} /> : filtered.length === 0 ? (
+              messages.length === 0 ? (
+                <EmptyState title="No enquiries yet">Messages from the contact and custom order forms will appear here.</EmptyState>
+              ) : unreadOnly && !searchLower && filter === 'all' ? (
+                <EmptyState
+                  title="All caught up"
+                  action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => go({})}>Show all enquiries</button>}
+                >
+                  There are no unread messages.
+                </EmptyState>
+              ) : (
+                <EmptyState
+                  title="No enquiries match"
+                  action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => { setSearch(''); setFilter('all'); go({}); }}>Show all enquiries</button>}
+                />
+              )
+            ) : (
+              <table className="adm-table adm-enquiries">
+                <thead>
+                  <tr>
+                    <th className="adm-col-from">From</th>
+                    <th className="adm-col-subject">About</th>
+                    <th className="adm-col-date">Date</th>
+                    <th className="adm-col-status">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map(enquiry => (
+                    <tr
+                      key={enquiry.id}
+                      data-unread={enquiry.status === 'unread'}
+                      data-open={panelOpen && panelId === enquiry.id}
+                      data-dim={enquiry.status === 'archived'}
+                      onClick={() => openPanel(enquiry.id, false)}
+                    >
+                      <td className="adm-col-from">
+                        <button
+                          type="button"
+                          className="adm-rowlink adm-cell-main"
+                          style={{ display: 'block', width: '100%' }}
+                          title={nameOf(enquiry)}
+                          aria-label={`Open enquiry from ${nameOf(enquiry)}`}
+                          onClick={e => { e.stopPropagation(); openPanel(enquiry.id, e.detail === 0); }}
+                        >
+                          <bdi>{nameOf(enquiry)}</bdi>
                         </button>
-                        <button onClick={() => setReplyingTo(null)} style={{
-                          padding: '0.6rem 1.2rem', backgroundColor: 'transparent', color: '#9A8F87',
-                          border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem',
-                          letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                        }}>
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : replySent === enquiry.id ? (
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2E7D32', marginTop: '1.5rem' }}>
-                      Reply sent ✓
-                    </p>
-                  ) : null}
+                        <span className="adm-cell-sub" title={enquiry.email}>{enquiry.email}</span>
+                      </td>
+                      <td className="adm-col-subject">
+                        <span className="adm-cell-sub">
+                          <span className="adm-tag" style={{ marginRight: '0.5rem' }}>{typeInfo(enquiry.type).label}</span>
+                          {enquiry.subject || enquiry.occasion || enquiry.message?.slice(0, 80)}
+                        </span>
+                      </td>
+                      <td className="adm-col-date adm-num">{shortDate(enquiry.created_at)}</td>
+                      <td className="adm-col-status"><StatusPill status={enquiry.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
+      )}
 
-                  <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    {replyingTo !== enquiry.id && (
-                      <button onClick={() => openReply(enquiry)} style={{
-                        padding: '0.7rem 1.5rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                        fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em',
-                        textTransform: 'uppercase', cursor: 'pointer',
-                      }}>
-                        Reply
-                      </button>
-                    )}
-
-                    {/* Mark as Read — only shown when status is unread */}
-                    {enquiry.status === 'unread' && (
-                      <button onClick={() => markRead(enquiry.id)} style={{
-                        padding: '0.7rem 1.2rem', backgroundColor: 'transparent', color: '#9A8F87',
-                        border: '1px solid #9A8F87', fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                      }}>
-                        Mark as Read
-                      </button>
-                    )}
-
-                    {/* Mark as Unread — shown when read, replied, or accepted */}
-                    {(enquiry.status === 'read' || enquiry.status === 'replied' || enquiry.status === 'accepted') && (
-                      <button onClick={() => markUnread(enquiry.id)} style={{
-                        padding: '0.7rem 1.2rem', backgroundColor: 'transparent', color: '#E65100',
-                        border: '1px solid #E65100', fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                      }}>
-                        Mark as Unread
-                      </button>
-                    )}
-
-                    {enquiry.status !== 'accepted' && enquiry.status !== 'archived' && (
-                      <button onClick={() => markAccepted(enquiry.id)} style={{
-                        padding: '0.7rem 1.2rem', backgroundColor: '#1565C0', color: '#FFFFFF',
-                        border: 'none', fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                      }}>
-                        Accept
-                      </button>
-                    )}
-
-                    {enquiry.status !== 'replied' && enquiry.status !== 'accepted' && enquiry.status !== 'archived' && (
-                      <button onClick={() => markReplied(enquiry.id)} style={{
-                        padding: '0.7rem 1.2rem', backgroundColor: 'transparent', color: '#2E7D32',
-                        border: '1px solid #2E7D32', fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                      }}>
-                        Mark as Replied
-                      </button>
-                    )}
-
-                    {enquiry.status !== 'archived' && (
-                      <button onClick={() => archiveEnquiry(enquiry.id)} style={{
-                        padding: '0.7rem 1.2rem', backgroundColor: 'transparent', color: '#BDBDBD',
-                        border: '1px solid #BDBDBD', fontFamily: "'Jost', sans-serif",
-                        fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                        marginLeft: 'auto',
-                      }}>
-                        Archive
-                      </button>
-                    )}
-                  </div>
+      <SlideOver
+        open={panelOpen && !!panelEnquiry}
+        instant={panelInstant}
+        contentKey={panelId}
+        onClose={closePanel}
+        title={panelEnquiry ? nameOf(panelEnquiry) : 'Enquiry'}
+        footer={panelEnquiry && replyingTo !== panelEnquiry.id && (
+          <>
+            <button type="button" className="adm-btn adm-btn--primary" style={{ flex: '1 1 160px' }} onClick={() => openReply(panelEnquiry)}>Reply</button>
+            {panelEnquiry.status !== 'archived' && (
+              <button type="button" className="adm-btn adm-btn--secondary" onClick={() => archiveEnquiry(panelEnquiry.id)}>Archive</button>
+            )}
+          </>
+        )}
+      >
+        {panelEnquiry && (() => {
+          const enquiry = panelEnquiry;
+          // Shown for any enquiry that carries measurements (custom and
+          // made-to-order), with the unit its form collects.
+          const unit = typeInfo(enquiry.type).unit;
+          const measurements = enquiry.measurements && typeof enquiry.measurements === 'object'
+            ? Object.entries(enquiry.measurements).filter(([, v]) => typeof v === 'string' || typeof v === 'number').filter(([, v]) => String(v).trim())
+            : [];
+          const showMeasurements = !!unit && measurements.length > 0;
+          return (
+            <>
+              <section className="adm-panel-section">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                  <StatusPill status={enquiry.status} />
+                  <span className="adm-tag">{typeInfo(enquiry.type).label}</span>
+                  <span className="adm-help" style={{ marginLeft: 'auto' }}>{longDate(enquiry.created_at)}</span>
                 </div>
+                {enquiry.email && (
+                  <p className="adm-wrap"><a href={`mailto:${encodeURIComponent(enquiry.email)}`} className="adm-link">{enquiry.email}</a></p>
+                )}
+                {enquiry.phone && <p className="adm-wrap">Phone: {enquiry.phone}</p>}
+              </section>
+
+              <section className="adm-panel-section">
+                {enquiry.subject && <div className="adm-kv"><span>Subject</span><span className="adm-wrap" style={{ flexShrink: 1 }}>{enquiry.subject}</span></div>}
+                {enquiry.occasion && <div className="adm-kv"><span>{enquiry.type === 'made-to-order' ? 'Size' : 'Occasion'}</span><span className="adm-wrap" style={{ flexShrink: 1 }}>{enquiry.occasion}</span></div>}
+                {enquiry.budget && <div className="adm-kv"><span>Budget</span><span className="adm-wrap" style={{ flexShrink: 1 }}>{enquiry.budget}</span></div>}
+                <p className="adm-label" style={{ marginTop: '0.75rem' }}>Message</p>
+                <p className="adm-message">{enquiry.message || 'No message was written.'}</p>
+              </section>
+
+              {showMeasurements && (
+                <section className="adm-panel-section">
+                  <p className="adm-label">Measurements ({unit === 'in' ? 'inches' : 'cm'})</p>
+                  <dl className="adm-measures">
+                    {measurements.map(([key, value]) => (
+                      <div key={key}>
+                        <dt>{key}</dt>
+                        <dd>{String(value)} {unit}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
               )}
-            </div>
-          ))}
-        </div>
-      </div>
+
+              {/* In-admin reply */}
+              {replyingTo === enquiry.id ? (
+                <section className="adm-panel-section">
+                  <p className="adm-label">Reply to {enquiry.email}</p>
+                  <label className="adm-field" style={{ marginBottom: '0.5rem' }}>
+                    <span className="sr-only">Subject</span>
+                    <input className="adm-input" value={replySubject} onChange={e => setReplySubject(e.target.value)} placeholder="Subject" />
+                  </label>
+                  <label className="adm-field">
+                    <span className="sr-only">Your reply</span>
+                    <textarea className="adm-textarea" style={{ minHeight: '160px' }} value={replyMessage} onChange={e => setReplyMessage(e.target.value)} placeholder="Write your reply…" />
+                  </label>
+                  {replyError && <p role="alert" className="adm-bad" style={{ marginTop: '0.5rem' }}>{replyError}</p>}
+                  <div className="adm-row-actions" style={{ marginTop: '0.75rem' }}>
+                    <button type="button" className="adm-btn adm-btn--primary" onClick={() => sendReply(enquiry.id)} disabled={sendingReply}>
+                      {sendingReply ? 'Sending…' : 'Send reply'}
+                    </button>
+                    <button type="button" className="adm-btn adm-btn--secondary" onClick={() => setReplyingTo(null)}>Cancel</button>
+                  </div>
+                </section>
+              ) : replySent === enquiry.id ? (
+                <p role="status" className="adm-good" style={{ marginBottom: '1.5rem' }}>Reply sent.</p>
+              ) : null}
+
+              <section className="adm-panel-section">
+                <p className="adm-label">Change status</p>
+                <div className="adm-row-actions">
+                  {/* Mark as read — only shown when status is unread */}
+                  {enquiry.status === 'unread' && (
+                    <button type="button" className="adm-btn adm-btn--secondary" onClick={() => setStatus(enquiry.id, 'read')}>Mark as read</button>
+                  )}
+                  {/* Mark as unread — shown when read, replied, or accepted */}
+                  {(enquiry.status === 'read' || enquiry.status === 'replied' || enquiry.status === 'accepted') && (
+                    <button type="button" className="adm-btn adm-btn--secondary" onClick={() => setStatus(enquiry.id, 'unread')}>Mark as unread</button>
+                  )}
+                  {enquiry.status !== 'accepted' && enquiry.status !== 'archived' && (
+                    <button type="button" className="adm-btn adm-btn--secondary" onClick={() => setStatus(enquiry.id, 'accepted')}>Accept</button>
+                  )}
+                  {enquiry.status !== 'replied' && enquiry.status !== 'accepted' && enquiry.status !== 'archived' && (
+                    <button type="button" className="adm-btn adm-btn--secondary" onClick={() => setStatus(enquiry.id, 'replied')}>Mark as replied</button>
+                  )}
+                  {enquiry.status === 'archived' && <p className="adm-help">This enquiry is archived.</p>}
+                </div>
+              </section>
+            </>
+          );
+        })()}
+      </SlideOver>
     </div>
   );
 }

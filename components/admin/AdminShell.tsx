@@ -48,11 +48,12 @@ const NAV: NavItem[] = [
   { label: 'Today', href: '/admin', icon: 'today' },
   { label: 'Orders', href: '/admin/orders', icon: 'orders', badge: 'orders' },
   { label: 'Products', href: '/admin/products', icon: 'products' },
+  { label: 'Stock', href: '/admin/stock', icon: 'stock' },
   { label: 'Customers', href: '/admin/customers', icon: 'customers' },
   { label: 'Enquiries', href: '/admin/enquiries', icon: 'enquiries', badge: 'enquiries' },
   { label: 'Discounts', href: '/admin/discounts', icon: 'discounts' },
   { label: 'Collections', href: '/admin/collections', icon: 'collections' },
-  { label: 'Media', href: '/admin/media', icon: 'media' },
+  { label: 'Content', href: '/admin/media', icon: 'media' },
   { label: 'Emails', href: '/admin/email-templates', icon: 'emails' },
   { label: 'Settings', href: '/admin/settings', icon: 'settings' },
 ];

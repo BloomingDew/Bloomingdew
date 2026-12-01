@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, use } from 'react';
+import { useState, useEffect, useCallback, use } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession, supabaseAuth } from '../../../../lib/supabase-admin';
@@ -8,6 +8,11 @@ import { supabase } from '../../../../lib/supabase';
 import { uploadSizedImage, removeImageByUrl } from '../../../../lib/uploadSizedImage';
 import { toast } from '../../../../components/Toast';
 import { STOCKED_SIZES } from '../../../../lib/sizes';
+import { Notice } from '../../../../components/admin/ui';
+import {
+  ProductFormPage, FormSection, DetailsFields, PhotoFields, ColourFields,
+  StockFields, MaterialFields, VisibilityFields,
+} from '../../../../components/admin/ProductForm';
 
 type Category = { id: number; name: string };
 // colour_id tags a photo to a colourway (null = shown for every colour).
@@ -58,13 +63,16 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
     available: true, made_to_order: true, lead_time: '7–10 days',
   });
 
+  // Warn before leaving with unsaved form/stock changes.
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
-    getSession().then(s => { if (!s) router.push('/admin/login'); });
-    supabase.from('categories').select('id, name').then(({ data }) => setCategories(data || []));
-    fetchProduct();
-  }, []);
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
-  const fetchProduct = async () => {
+  const fetchProduct = useCallback(async () => {
     setLoaded(false);
     setLoadError('');
     let productRes, inventoryRes, coloursRes;
@@ -127,7 +135,14 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
     setSizeInventory(buckets);
     setStockBaseline(baseline);
     setLoaded(true);
-  };
+  }, [id]);
+
+  useEffect(() => {
+    getSession().then(s => { if (!s) router.push('/admin/login'); });
+    supabase.from('categories').select('id, name').then(({ data }) => setCategories(data || []));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flags for the product fetch
+    fetchProduct();
+  }, [router, fetchProduct]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
@@ -391,22 +406,15 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
     }
     const { warning } = await res.json().catch(() => ({ warning: undefined }));
     if (warning) toast(warning, 'error');
-    router.push('/admin');
+    // Nothing left to save: don't warn about unsaved changes on the way out.
+    setDirty(false);
+    router.push('/admin/products');
   };
 
   const totalStock = activeSizes.reduce((sum, s) => sum + s.quantity, 0);
   const allColoursStock = useColourStock
     ? colours.reduce((sum, c) => sum + (sizeInventory[c.id] || []).reduce((n, s) => n + s.quantity, 0), 0)
     : totalStock;
-
-  // Warn before leaving with unsaved form/stock changes.
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
 
   // Stock-change history for this product.
   const [movements, setMovements] = useState<{ id: number; size: string; delta: number; reason: string; admin_email: string | null; created_at: string }[]>([]);
@@ -419,353 +427,129 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
   }, [id]);
 
   return (
-    <div>
-      <div className="adm-legacy" style={{ maxWidth: '860px' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', marginBottom: '2.5rem', gap: '1rem' }}>
-          <div style={{ flex: 1 }}>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.3rem' }}>Edit Product</h2>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              {updatedAt && (
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', color: '#B0A89E' }}>
-                  Last updated {new Date(updatedAt).toLocaleString()}
-                </span>
-              )}
-              <a href={`/products/${id}`} target="_blank" rel="noopener noreferrer" style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#C9A882', textDecoration: 'none', letterSpacing: '0.05em' }}>
-                View on site →
-              </a>
-            </div>
-          </div>
+    <ProductFormPage
+      title="Edit product"
+      subtitle={updatedAt ? `Last updated ${new Date(updatedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : undefined}
+      headerActions={
+        <a href={`/products/${id}`} target="_blank" rel="noopener noreferrer" className="adm-btn adm-btn--secondary">View on site</a>
+      }
+      extraSections={[
+        ...(movements.length > 0 ? [{ id: 'history', label: 'Stock history' }] : []),
+        { id: 'delete', label: 'Delete' },
+      ]}
+    >
+      {loadError && (
+        <Notice
+          tone="error"
+          action={<button type="button" className="adm-btn adm-btn--secondary" onClick={fetchProduct}>Try again</button>}
+        >
+          {loadError} Saving is switched off until it loads.
+        </Notice>
+      )}
+
+      <form onSubmit={handleSubmit} onChange={() => setDirty(true)}>
+        <FormSection id="details" title="Details">
+          <DetailsFields form={form} setForm={setForm} categories={categories} />
+        </FormSection>
+
+        <FormSection id="photos" title="Photos" aside={`${images.length} of ${MAX_IMAGES} · the first photo is the main one`}>
+          <PhotoFields
+            photos={images.map(img => ({ key: img.id, url: img.url, colour: img.colour_id ?? '' }))}
+            max={MAX_IMAGES}
+            uploading={uploadingImage}
+            onUpload={handleImageUpload}
+            onDelete={i => deleteImage(images[i].id)}
+            onMove={moveImage}
+            colourOptions={hasColours ? colours.map(c => ({ value: c.id, label: c.name })) : []}
+            onSetColour={(i, value) => setImageColour(images[i].id, value === '' ? null : value)}
+          />
+        </FormSection>
+
+        <FormSection id="colours" title="Colours">
+          <ColourFields
+            enabled={hasColours}
+            onToggle={setHasColours}
+            colours={colours.map(c => ({ key: c.id, name: c.name, hex: c.hex_code, tagged: images.filter(i => i.colour_id === c.id).length }))}
+            onRemove={idx => deleteColour(colours[idx].id)}
+            newName={newColourName}
+            newHex={newColourHex}
+            onNewName={setNewColourName}
+            onNewHex={setNewColourHex}
+            onAdd={addColour}
+            note="Upload every photo once in Photos above, then tag each one with the colour it shows. Untagged photos are used for any colour that has none of its own. Colours are added and removed straight away; everything else waits for Save."
+          />
+        </FormSection>
+
+        <FormSection id="stock" title="Sizes and stock">
+          <StockFields
+            form={form}
+            setForm={setForm}
+            colourTabs={useColourStock ? colours.map(c => ({ key: c.id, name: c.name, hex: c.hex_code })) : []}
+            activeKey={activeKey}
+            onSelectColour={setActiveColourId}
+            sizes={activeSizes}
+            onQuantity={setQuantity}
+            totalStock={totalStock}
+            allColoursStock={allColoursStock}
+          />
+        </FormSection>
+
+        <FormSection id="materials" title="Materials and care">
+          <MaterialFields form={form} setForm={setForm} />
+        </FormSection>
+
+        <FormSection id="visibility" title="Visibility">
+          <VisibilityFields form={form} setForm={setForm} />
+        </FormSection>
+
+        <div className="adm-savebar">
+          <p className="adm-savebar-msg" role="status">
+            {error ? <span className="adm-bad">{error}</span>
+              : success ? <span className="adm-good">{success}</span>
+              : dirty ? 'You have changes that are not saved yet.' : ''}
+          </p>
+          <Link href="/admin/products" className="adm-btn adm-btn--secondary">Cancel</Link>
+          <button type="submit" className="adm-btn adm-btn--primary" disabled={loading || !loaded}>
+            {loading ? 'Saving…' : !loaded ? (loadError ? 'Not loaded' : 'Loading…') : 'Save changes'}
+          </button>
         </div>
+      </form>
 
-        {loadError && (
-          <div style={{ border: '1px solid #F5C6C2', backgroundColor: '#FFF8F7', padding: '1rem 1.5rem', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B' }}>{loadError} Saving is switched off until it loads.</p>
-            <button type="button" onClick={fetchProduct} style={{ padding: '0.5rem 1.2rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer' }}>
-              Try again
+      {/* Stock history */}
+      {movements.length > 0 && (
+        <section id="history" className="adm-card adm-card--pad adm-form-section" style={{ marginTop: '1rem' }}>
+          <div className="adm-panel-section-head" style={{ alignItems: 'center' }}>
+            <h2 className="adm-section-title" style={{ marginBottom: 0 }}>Stock history</h2>
+            <button type="button" className="adm-btn adm-btn--quiet" aria-expanded={showMovements} onClick={() => setShowMovements(!showMovements)}>
+              {showMovements ? 'Hide' : `Show ${movements.length}`}
             </button>
           </div>
-        )}
+          {showMovements && (
+            <ul className="adm-list adm-list--stack">
+              {movements.map(m => (
+                <li key={m.id}>
+                  <span className="adm-list-time">
+                    {new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                  <span className="adm-list-body">
+                    Size {m.size}: <span className={m.delta > 0 ? 'adm-good' : 'adm-bad'}>{m.delta > 0 ? `+${m.delta}` : m.delta}</span>
+                    {' '}· {m.reason}{m.admin_email ? ` · ${m.admin_email.split('@')[0]}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
-        <form onSubmit={handleSubmit} onChange={() => setDirty(true)} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-
-          {/* Product Info */}
-          <div style={card}>
-            <h3 style={cardHeading}>Product Information</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>Product Name *</label>
-                <input required style={inputStyle} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-              </div>
-              <div>
-                <label style={labelStyle}>Price (USD $) *</label>
-                <input required type="number" step="0.01" style={inputStyle} value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} />
-              </div>
-              <div>
-                <label style={labelStyle}>Discount (%)</label>
-                <input type="number" min="0" max="100" style={inputStyle} value={form.discount} onChange={e => setForm({ ...form, discount: e.target.value })} placeholder="0" />
-                {parseInt(form.discount) > 0 && form.price && (
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#C0392B', marginTop: '0.4rem' }}>
-                    Sale price: ${Math.round(parseFloat(form.price) * (1 - parseInt(form.discount) / 100)).toLocaleString()}
-                  </p>
-                )}
-              </div>
-              <div>
-                <label style={labelStyle}>Category</label>
-                <select style={inputStyle} value={form.category_id} onChange={e => setForm({ ...form, category_id: e.target.value })}>
-                  <option value="">Select category</option>
-                  {categories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-                </select>
-              </div>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>Description</label>
-                <textarea style={{ ...inputStyle, minHeight: '100px', resize: 'vertical' }} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
-              </div>
-            </div>
-          </div>
-
-          {/* Images */}
-          <div style={card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '1.5rem' }}>
-              <h3 style={{ ...cardHeading, marginBottom: 0 }}>Product Images</h3>
-              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87' }}>
-                {images.length}/{MAX_IMAGES} images · First image is the main photo
-              </span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '0.75rem', marginBottom: '1rem' }}>
-              {/* Image slots */}
-              {Array.from({ length: MAX_IMAGES }).map((_, i) => {
-                const img = images[i];
-                return (
-                  <div key={i}>
-                    <div style={{
-                      aspectRatio: '3/4', border: `2px ${img ? 'solid' : 'dashed'} ${i === 0 ? '#C9A882' : '#E8DDD3'}`,
-                      position: 'relative', overflow: 'hidden',
-                      background: 'linear-gradient(150deg, #F5F5F5, #EBEBEB)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>
-                      {img ? (
-                        <>
-                          <img src={img.url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                          <button type="button" onClick={() => deleteImage(img.id)} style={{
-                            position: 'absolute', top: '4px', right: '4px',
-                            backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
-                            width: '22px', height: '22px', cursor: 'pointer', fontSize: '0.7rem',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          }}>✕</button>
-                          {/* Move buttons */}
-                          <div style={{ position: 'absolute', bottom: '4px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '3px' }}>
-                            {i > 0 && (
-                              <button type="button" onClick={() => moveImage(i, 'up')} style={{ backgroundColor: 'rgba(44,44,44,0.7)', color: '#FAF7F4', border: 'none', width: '22px', height: '22px', cursor: 'pointer', fontSize: '0.7rem' }}>←</button>
-                            )}
-                            {i < images.length - 1 && (
-                              <button type="button" onClick={() => moveImage(i, 'down')} style={{ backgroundColor: 'rgba(44,44,44,0.7)', color: '#FAF7F4', border: 'none', width: '22px', height: '22px', cursor: 'pointer', fontSize: '0.7rem' }}>→</button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.6rem', color: '#CCCCCC', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                          {i === 0 ? 'Main' : `Photo ${i + 1}`}
-                        </span>
-                      )}
-                    </div>
-                    {i === 0 && (
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', color: '#C9A882', textAlign: 'center', marginTop: '0.3rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>Main</p>
-                    )}
-                    {/* Tag the photo to a colourway */}
-                    {img && hasColours && colours.length > 0 && (
-                      <select
-                        value={img.colour_id ?? ''}
-                        onChange={e => setImageColour(img.id, e.target.value === '' ? null : e.target.value)}
-                        style={{
-                          width: '100%', marginTop: '0.4rem', padding: '0.3rem 0.4rem',
-                          border: `1px solid ${img.colour_id ? '#C9A882' : '#E8DDD3'}`,
-                          backgroundColor: img.colour_id ? '#FBF7F2' : '#FFFFFF',
-                          fontFamily: "'Jost', sans-serif", fontSize: '0.7rem',
-                          color: '#2C2C2C', outline: 'none', cursor: 'pointer',
-                        }}
-                      >
-                        <option value="">All colours</option>
-                        {colours.map(c => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {images.length < MAX_IMAGES && (
-              <label style={{ display: 'block', border: '2px dashed #E8DDD3', padding: '1.2rem', textAlign: 'center', cursor: 'pointer', backgroundColor: '#FAFAFA' }}>
-                <input type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: 'none' }} />
-                {uploadingImage
-                  ? <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C9A882' }}>Uploading...</p>
-                  : <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87' }}>+ Upload images ({images.length}/{MAX_IMAGES} used)</p>
-                }
-              </label>
-            )}
-          </div>
-
-          {/* Colour Variants */}
-          <div style={card}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <h3 style={{ ...cardHeading, marginBottom: 0 }}>Colour Variants</h3>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C' }}>
-                <input type="checkbox" checked={hasColours} onChange={e => setHasColours(e.target.checked)} />
-                Enable colour variants for this product
-              </label>
-            </div>
-
-            {hasColours && (
-              <div>
-                {colours.map(colour => {
-                  const tagged = images.filter(i => i.colour_id === colour.id).length;
-                  return (
-                    <div key={colour.id} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem', border: '1px solid #E8DDD3', marginBottom: '0.5rem' }}>
-                      <div style={{ width: 24, height: 24, borderRadius: '50%', backgroundColor: colour.hex_code, border: '2px solid #E8DDD3', flexShrink: 0 }} />
-                      <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#2C2C2C', flex: 1 }}>{colour.name}</span>
-                      <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: tagged > 0 ? '#2E7D32' : '#9A8F87' }}>
-                        {tagged > 0 ? `${tagged} photo${tagged !== 1 ? 's' : ''} tagged` : 'uses main photos'}
-                      </span>
-                      <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87' }}>{colour.hex_code}</span>
-                      <button type="button" onClick={() => deleteColour(colour.id)} style={{ background: 'none', border: 'none', color: '#C0392B', cursor: 'pointer', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem' }}>Remove</button>
-                    </div>
-                  );
-                })}
-
-                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', marginTop: '0.5rem' }}>
-                  <div style={{ flex: 1 }}>
-                    <label style={labelStyle}>Colour Name</label>
-                    <input style={inputStyle} placeholder="e.g. Midnight Navy" value={newColourName} onChange={e => setNewColourName(e.target.value)} />
-                  </div>
-                  <div>
-                    <label style={labelStyle}>Swatch</label>
-                    <input type="color" value={newColourHex} onChange={e => setNewColourHex(e.target.value)} style={{ width: '52px', height: '44px', border: '1px solid #E8DDD3', cursor: 'pointer', padding: '2px' }} />
-                  </div>
-                  <button type="button" onClick={addColour} style={{ padding: '0.85rem 1.5rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', cursor: 'pointer', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', whiteSpace: 'nowrap', height: '44px' }}>
-                    Add Colour
-                  </button>
-                </div>
-
-                <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginTop: '0.75rem', lineHeight: 1.7 }}>
-                  Upload every photo once in Product Images above, then tag each one with the
-                  colour it shows. Untagged photos are used for any colour that has none of its
-                  own.
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Materials */}
-          <div style={card}>
-            <h3 style={cardHeading}>Materials & Care</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <div>
-                <label style={labelStyle}>Fabric / Material</label>
-                <input style={inputStyle} value={form.fabric} onChange={e => setForm({ ...form, fabric: e.target.value })} />
-              </div>
-              <div>
-                <label style={labelStyle}>Care Instructions</label>
-                <input style={inputStyle} value={form.care_instructions} onChange={e => setForm({ ...form, care_instructions: e.target.value })} />
-              </div>
-              <div>
-                <label style={labelStyle}>Lead Time</label>
-                <input style={inputStyle} value={form.lead_time} onChange={e => setForm({ ...form, lead_time: e.target.value })} />
-              </div>
-            </div>
-          </div>
-
-          {/* Availability & Stock */}
-          <div style={card}>
-            <h3 style={cardHeading}>Availability & Stock</h3>
-            <div style={{ marginBottom: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>
-                <input type="checkbox" checked={form.available} onChange={e => setForm({ ...form, available: e.target.checked })} />
-                Visible on site
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>
-                <input type="checkbox" checked={form.made_to_order} onChange={e => setForm({ ...form, made_to_order: e.target.checked })} />
-                Made to Order
-              </label>
-            </div>
-
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '1rem' }}>
-                <label style={labelStyle}>{useColourStock ? 'Stock per Size & Colour' : 'Stock per Size'}</label>
-                <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>
-                  Total: {totalStock} units
-                </span>
-              </div>
-
-              {useColourStock && (
-                <div style={{ marginBottom: '1rem' }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                    {colours.map(colour => {
-                      const active = colour.id === activeKey;
-                      return (
-                        <button
-                          key={colour.id}
-                          type="button"
-                          onClick={() => setActiveColourId(colour.id)}
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: '0.5rem',
-                            padding: '0.5rem 0.9rem', cursor: 'pointer',
-                            backgroundColor: active ? '#FBF7F2' : '#FFFFFF',
-                            border: `1px solid ${active ? '#C9A882' : '#E8DDD3'}`,
-                            color: active ? '#2C2C2C' : '#9A8F87',
-                            fontFamily: "'Jost', sans-serif", fontSize: '0.78rem',
-                            letterSpacing: '0.05em',
-                          }}
-                        >
-                          <span style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: colour.hex_code, border: '1px solid #E8DDD3', flexShrink: 0 }} />
-                          {colour.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', color: '#9A8F87', marginTop: '0.6rem' }}>
-                    All colours: {allColoursStock} units
-                  </p>
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: '0.75rem' }}>
-                {activeSizes.map(({ size, quantity }) => (
-                  <div key={size} style={{ textAlign: 'center' }}>
-                    <label style={{ ...labelStyle, textAlign: 'center', marginBottom: '0.4rem' }}>{size}</label>
-                    <input
-                      type="number" min="0"
-                      value={quantity}
-                      onChange={e => setQuantity(size, parseInt(e.target.value) || 0)}
-                      style={{ ...inputStyle, textAlign: 'center', padding: '0.6rem 0.4rem' }}
-                    />
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', color: quantity === 0 ? '#C0392B' : quantity <= 3 ? '#E65100' : '#2E7D32', marginTop: '0.3rem' }}>
-                      {quantity === 0 ? 'Sold out' : quantity <= 3 ? 'Low stock' : 'In stock'}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {error && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C0392B' }}>{error}</p>}
-          {success && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{success}</p>}
-
-          <div style={{ display: 'flex', gap: '1rem' }}>
-            <button type="submit" disabled={loading || !loaded} style={{ flex: 1, padding: '1.1rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.18em', textTransform: 'uppercase', border: 'none', cursor: loading || !loaded ? 'default' : 'pointer', opacity: loading || !loaded ? 0.7 : 1 }}>
-              {loading ? 'Saving...' : !loaded ? (loadError ? 'Not loaded' : 'Loading...') : 'Save Changes'}
-            </button>
-            <Link href="/admin" style={{ padding: '1.1rem 2rem', border: '1px solid #E8DDD3', color: '#2C2C2C', fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', letterSpacing: '0.15em', textTransform: 'uppercase', textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
-              Cancel
-            </Link>
-          </div>
-
-          {/* Danger Zone */}
-          <div style={{ border: '1px solid #F5C6C2', padding: '1.5rem 2rem', backgroundColor: '#FFF8F7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', marginBottom: '0.25rem', fontWeight: 500 }}>Delete this product</p>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87' }}>This action cannot be undone. All images and inventory will be removed.</p>
-            </div>
-            <button type="button" onClick={handleDelete} style={{ marginLeft: '2rem', padding: '0.6rem 1.4rem', backgroundColor: 'transparent', color: '#C0392B', border: '1px solid #C0392B', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-              Delete Product
-            </button>
-          </div>
-        </form>
-
-        {/* Stock history */}
-        {movements.length > 0 && (
-          <div style={{ ...card, marginTop: '1.5rem' }}>
-            <button type="button" onClick={() => setShowMovements(!showMovements)} style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%',
-              background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-            }}>
-              <span style={cardHeading as React.CSSProperties}>Stock History</span>
-              <span style={{ color: '#9A8F87', fontSize: '0.8rem' }}>{showMovements ? '▲' : '▼'}</span>
-            </button>
-            {showMovements && (
-              <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                {movements.map(m => (
-                  <div key={m.id} style={{ display: 'flex', gap: '0.75rem', alignItems: 'baseline', padding: '0.4rem 0', borderBottom: '1px solid #F5F5F5' }}>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', minWidth: '120px' }}>
-                      {new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                    <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', flex: 1 }}>
-                      Size {m.size}: <span style={{ color: m.delta > 0 ? '#2E7D32' : '#C0392B', fontWeight: 500 }}>{m.delta > 0 ? `+${m.delta}` : m.delta}</span>
-                      <span style={{ color: '#9A8F87' }}> · {m.reason}{m.admin_email ? ` · ${m.admin_email.split('@')[0]}` : ''}</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+      {/* Danger zone */}
+      <section id="delete" className="adm-danger adm-form-section" aria-label="Delete this product">
+        <div>
+          <p style={{ fontWeight: 500 }}>Delete this product</p>
+          <p className="adm-help">This cannot be undone. All images and inventory will be removed.</p>
+        </div>
+        <button type="button" className="adm-btn adm-btn--danger" onClick={handleDelete}>Delete product</button>
+      </section>
+    </ProductFormPage>
   );
 }
-
-const card: React.CSSProperties = { backgroundColor: '#FFFFFF', padding: '2rem', border: '1px solid #E8DDD3' };
-const cardHeading: React.CSSProperties = { fontFamily: "'Playfair Display', serif", fontSize: '1rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '1.5rem' };
-const labelStyle: React.CSSProperties = { display: 'block', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', marginBottom: '0.5rem' };
-const inputStyle: React.CSSProperties = { width: '100%', padding: '0.85rem 1rem', backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', color: '#2C2C2C', fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, outline: 'none', appearance: 'none' };

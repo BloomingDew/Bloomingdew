@@ -1,9 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { getSession } from '../../../lib/supabase-admin';
 import { formatAdminPrice } from '../../../lib/adminCurrency';
+import { PageHeader, EmptyState, Notice, SkeletonRows, StatTile } from '../../../components/admin/ui';
+import StatusPill from '../../../components/admin/StatusPill';
+import SlideOver from '../../../components/admin/SlideOver';
+import Icon from '../../../components/admin/icons';
 
 type CustomerOrder = {
   id: string;
@@ -16,18 +20,14 @@ type CustomerOrder = {
 type Customer = {
   email: string;
   name: string;
+  // Paid, shipped or delivered orders only.
   orders: number;
+  // Every order for this email, whatever its status.
   totalOrders: number;
   totalSpent: number;
   lastOrderAt: string;
   firstOrderAt: string;
   recentOrders: CustomerOrder[];
-};
-
-type Stats = {
-  totalCustomers: number;
-  repeatCustomers: number;
-  avgOrderValue: number;
 };
 
 type AbandonedRow = {
@@ -39,229 +39,406 @@ type AbandonedRow = {
   created_at: string;
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  pending: 'Pending',
-  paid: 'New Order',
-  shipped: 'Shipped',
-  delivered: 'Delivered',
-  cancelled: 'Cancelled',
+type Account = {
+  id: string;
+  email: string;
+  created_at: string;
+  last_sign_in_at: string | null;
+  orders: number | null;
 };
-const STATUS_COLORS: Record<string, { bg: string; color: string }> = {
-  pending: { bg: '#FFF8E1', color: '#F57F17' },
-  paid: { bg: '#FFF3E0', color: '#E65100' },
-  shipped: { bg: '#F3E5F5', color: '#6A1B9A' },
-  delivered: { bg: '#E8F5E9', color: '#2E7D32' },
-  cancelled: { bg: '#FFEBEE', color: '#C62828' },
-};
+
+type View = 'customers' | 'accounts' | 'abandoned';
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 const isVip = (c: Customer) => c.totalSpent >= 500 || c.orders >= 3;
 
 export default function CustomersPage() {
+  // useSearchParams (?view=abandoned from Today) needs a Suspense boundary.
+  return (
+    <Suspense fallback={<div className="adm-page"><PageHeader title="Customers" /></div>}>
+      <CustomersScreen />
+    </Suspense>
+  );
+}
+
+function CustomersScreen() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const param = searchParams.get('view');
+  const view: View = param === 'accounts' || param === 'abandoned' ? param : 'customers';
+
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [stats, setStats] = useState<Stats>({ totalCustomers: 0, repeatCustomers: 0, avgOrderValue: 0 });
+  const [avgOrderValue, setAvgOrderValue] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [customersError, setCustomersError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [abandoned, setAbandoned] = useState<AbandonedRow[]>([]);
   const [abandonedLoaded, setAbandonedLoaded] = useState(false);
+  const [abandonedError, setAbandonedError] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+
+  // Accounts are loaded a page at a time, and only when that view is opened.
+  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [accountsPage, setAccountsPage] = useState(1);
+  const [accountsTotal, setAccountsTotal] = useState<number | null>(null);
+  const [accountsHasMore, setAccountsHasMore] = useState(false);
+  const [accountsError, setAccountsError] = useState('');
+  const [accountsNote, setAccountsNote] = useState('');
+  const [accountsLoading, setAccountsLoading] = useState(false);
+
+  // Detail panel for one customer.
+  const [panelEmail, setPanelEmail] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelInstant, setPanelInstant] = useState(false);
+
+  const fetchAbandoned = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/abandoned');
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setAbandoned(data.abandoned || []);
+      setAbandonedError(false);
+    } catch {
+      setAbandoned([]);
+      setAbandonedError(true);
+    }
+    setAbandonedLoaded(true);
+  }, []);
+
+  const fetchCustomers = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/customers');
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setCustomers(data.customers || []);
+      setAvgOrderValue(data.stats?.avgOrderValue || 0);
+      setCustomersError(false);
+    } catch {
+      setCustomers([]);
+      setCustomersError(true);
+    }
+    setLoading(false);
+  }, []);
+
+  const fetchAccounts = useCallback(async (page: number) => {
+    setAccountsLoading(true);
+    setAccountsError('');
+    try {
+      const res = await fetch(`/api/admin/accounts?page=${page}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `the server answered ${res.status}`);
+      setAccounts(data.accounts || []);
+      setAccountsTotal(typeof data.total === 'number' ? data.total : null);
+      setAccountsHasMore(!!data.hasMore);
+      setAccountsNote(data.ordersError || '');
+    } catch (err) {
+      setAccountsError(`Could not load accounts: ${err instanceof Error ? err.message : 'please try again'}.`);
+    }
+    setAccountsLoading(false);
+  }, []);
 
   useEffect(() => {
     getSession().then(s => {
       if (!s) {
         router.push('/admin/login');
       } else {
+        setSignedIn(true);
         fetchCustomers();
         fetchAbandoned();
       }
     });
-  }, []);
+  }, [router, fetchCustomers, fetchAbandoned]);
 
-  const fetchAbandoned = async () => {
-    try {
-      const res = await fetch('/api/admin/abandoned');
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      setAbandoned(data.abandoned || []);
-    } catch {
-      setAbandoned([]);
-    }
-    setAbandonedLoaded(true);
-  };
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag for the page of accounts being fetched
+    if (signedIn && view === 'accounts') fetchAccounts(accountsPage);
+  }, [signedIn, view, accountsPage, fetchAccounts]);
 
-  const fetchCustomers = async () => {
-    try {
-      const res = await fetch('/api/admin/customers');
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      setCustomers(data.customers || []);
-      setStats(data.stats || { totalCustomers: 0, repeatCustomers: 0, avgOrderValue: 0 });
-    } catch {
-      setCustomers([]);
-    }
-    setLoading(false);
-  };
+  // Only people with at least one paid order are customers. An email whose
+  // only orders were cancelled or never paid for is not counted.
+  const paying = customers.filter(c => c.orders > 0);
+  const repeat = paying.filter(c => c.orders >= 2).length;
 
-  const q = searchQuery.toLowerCase();
-  const filtered = customers.filter(c =>
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = paying.filter(c =>
     !q || c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q)
   );
 
+  const setView = (v: View) => router.replace(v === 'customers' ? '/admin/customers' : `/admin/customers?view=${v}`, { scroll: false });
+
+  const panelCustomer = paying.find(c => c.email === panelEmail) ?? null;
+  const openPanel = (email: string, viaKeyboard: boolean) => {
+    setPanelInstant(viaKeyboard);
+    setPanelEmail(email);
+    setPanelOpen(true);
+  };
+
   return (
-    <div>
-      <div className="adm-legacy" style={{ maxWidth: '1200px' }}>
+    <div className="adm-page">
+      <PageHeader title="Customers" />
 
-        <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '1.5rem' }}>Customers</h2>
+      <div className="adm-chips" role="group" aria-label="What to show">
+        <button type="button" className="adm-chip" aria-pressed={view === 'customers'} onClick={() => setView('customers')}>
+          Customers
+          {!loading && !customersError && <span className="adm-chip-count">{paying.length}</span>}
+        </button>
+        <button type="button" className="adm-chip" aria-pressed={view === 'accounts'} onClick={() => setView('accounts')}>
+          Accounts
+          {accountsTotal !== null && <span className="adm-chip-count">{accountsTotal}</span>}
+        </button>
+        <button type="button" className="adm-chip" aria-pressed={view === 'abandoned'} onClick={() => setView('abandoned')}>
+          Abandoned checkouts
+          {abandonedLoaded && !abandonedError && <span className="adm-chip-count">{abandoned.length}</span>}
+        </button>
+      </div>
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: '2.5rem' }}>
-          {[
-            { label: 'Total Customers', value: String(stats.totalCustomers) },
-            { label: 'Repeat Customers', value: String(stats.repeatCustomers) },
-            { label: 'Avg Order Value', value: formatAdminPrice(stats.avgOrderValue) },
-          ].map(({ label, value }) => (
-            <div key={label} style={{ backgroundColor: '#FFFFFF', padding: '1.2rem 1.5rem', border: '1px solid #E8DDD3' }}>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', marginBottom: '0.4rem' }}>{label}</p>
-              <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.8rem', fontWeight: 500, color: '#2C2C2C' }}>{value}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Abandoned Checkouts */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '1.5rem', marginBottom: '2.5rem' }}>
-          <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '0.4rem' }}>
-            Abandoned Checkouts
-          </h3>
-          {!abandonedLoaded ? (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>Loading...</p>
-          ) : abandoned.length === 0 ? (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87' }}>No abandoned checkouts in the last 30 days.</p>
+      {view === 'customers' && (
+        <>
+          <p className="adm-help" style={{ marginBottom: '1rem' }}>
+            People with at least one paid order. Cancelled and unpaid orders do not count towards orders or spend.
+          </p>
+          {customersError ? (
+            <Notice tone="error" action={<button type="button" className="adm-btn adm-btn--secondary" onClick={fetchCustomers}>Try again</button>}>
+              Could not load customers.
+            </Notice>
           ) : (
             <>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#9A8F87', marginBottom: '1rem' }}>
-                {abandoned.length} shopper{abandoned.length !== 1 ? 's' : ''} started checkout in the last 30 days without buying.
-              </p>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1.4fr 1fr 1fr', gap: '1rem', padding: '0.6rem 0', borderBottom: '1px solid #E8DDD3' }}>
-                {['Email', 'First Name', 'Items', 'Started', ''].map((h, i) => (
-                  <p key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87' }}>{h}</p>
-                ))}
+              <div className="adm-stats adm-section" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))' }}>
+                <StatTile label="Customers" value={loading ? '–' : paying.length} />
+                <StatTile label="Repeat customers" value={loading ? '–' : repeat} note="Two or more paid orders" />
+                <StatTile label="Average order" value={loading ? '–' : formatAdminPrice(avgOrderValue)} />
               </div>
-              {abandoned.map(row => {
-                const itemCount = (row.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 1), 0);
-                return (
-                  <div key={row.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1.4fr 1fr 1fr', gap: '1rem', padding: '0.7rem 0', borderBottom: '1px solid #F5F5F5', alignItems: 'center' }}>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.email}</p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C' }}>{row.first_name || '—'}</p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#9A8F87' }}>
-                      {itemCount} item{itemCount !== 1 ? 's' : ''} — {formatAdminPrice(Number(row.subtotal) || 0)}
-                    </p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#9A8F87' }}>{formatDate(row.created_at)}</p>
-                    <a
-                      href={`mailto:${encodeURIComponent(row.email)}?subject=${encodeURIComponent('You left something behind — Bloomingdew')}`}
-                      style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: '#C9A882', textDecoration: 'none' }}
-                    >
-                      Email them
-                    </a>
-                  </div>
-                );
-              })}
-            </>
-          )}
-        </div>
 
-        {/* Search */}
-        <div style={{ marginBottom: '1.5rem' }}>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search by name or email..."
-            style={{ width: '100%', padding: '0.6rem 1rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', outline: 'none', backgroundColor: '#FFFFFF', boxSizing: 'border-box' }}
-          />
-        </div>
-
-        {/* Customers list */}
-        {loading ? (
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading customers...</p>
-        ) : filtered.length === 0 ? (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '4rem', textAlign: 'center' }}>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>No customers yet</p>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>Customers will appear here once orders come in.</p>
-          </div>
-        ) : (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3' }}>
-            {/* Table header */}
-            <div style={{ display: 'grid', gridTemplateColumns: '2.5fr 1fr 1fr 1.2fr 40px', gap: '1rem', padding: '0.9rem 1.5rem', borderBottom: '1px solid #E8DDD3', alignItems: 'center' }}>
-              {['Customer', 'Orders', 'Total Spent', 'Last Order', ''].map((h, i) => (
-                <p key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87' }}>{h}</p>
-              ))}
-            </div>
-
-            {filtered.map(customer => (
-              <div key={customer.email} style={{ borderBottom: '1px solid #F5F5F5' }}>
-                <div
-                  style={{ display: 'grid', gridTemplateColumns: '2.5fr 1fr 1fr 1.2fr 40px', gap: '1rem', padding: '1rem 1.5rem', alignItems: 'center', cursor: 'pointer' }}
-                  onClick={() => setExpanded(expanded === customer.email ? null : customer.email)}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500, color: '#2C2C2C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {customer.name || '—'}
-                      </p>
-                      {isVip(customer) && (
-                        <span style={{ padding: '0.12rem 0.45rem', backgroundColor: '#C9A882', color: '#FFFFFF', fontFamily: "'Jost', sans-serif", fontSize: '0.58rem', letterSpacing: '0.12em', textTransform: 'uppercase', flexShrink: 0 }}>
-                          VIP
-                        </span>
-                      )}
-                    </div>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{customer.email}</p>
-                  </div>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{customer.orders}</p>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{formatAdminPrice(customer.totalSpent)}</p>
-                  <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#9A8F87' }}>{formatDate(customer.lastOrderAt)}</p>
-                  <span style={{ color: '#9A8F87', fontSize: '0.8rem', textAlign: 'right' }}>{expanded === customer.email ? '▲' : '▼'}</span>
+              <div className="adm-toolbar">
+                <div className="adm-search">
+                  <input
+                    type="search"
+                    className="adm-input"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Search by name or email"
+                    aria-label="Search customers by name or email"
+                    enterKeyHint="search"
+                  />
                 </div>
+              </div>
 
-                {expanded === customer.email && (
-                  <div style={{ borderTop: '1px solid #E8DDD3', padding: '1.25rem 1.5rem', backgroundColor: '#FAF7F4' }}>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.75rem' }}>
-                      Orders ({customer.totalOrders ?? customer.orders}) — customer since {formatDate(customer.firstOrderAt)}
-                    </p>
-                    {customer.recentOrders.map(order => (
-                      <div key={order.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', padding: '0.6rem 0', borderBottom: '1px solid #F0E9E2', flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#C9A882', letterSpacing: '0.06em' }}>#{order.id.slice(0, 8).toUpperCase()}</span>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>{formatDate(order.created_at)}</span>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>{order.itemCount} item{order.itemCount !== 1 ? 's' : ''}</span>
-                        </div>
-                        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                          <span style={{
-                            padding: '0.2rem 0.6rem', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                            fontFamily: "'Jost', sans-serif",
-                            backgroundColor: STATUS_COLORS[order.status]?.bg || '#F5F5F5',
-                            color: STATUS_COLORS[order.status]?.color || '#2C2C2C',
-                          }}>
-                            {STATUS_LABELS[order.status] || order.status}
-                          </span>
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{formatAdminPrice(order.total)}</span>
-                        </div>
-                      </div>
-                    ))}
-                    {(customer.totalOrders ?? customer.orders) > customer.recentOrders.length && (
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginTop: '0.6rem' }}>
-                        Showing {customer.recentOrders.length} most recent of {customer.totalOrders ?? customer.orders} orders.
-                      </p>
-                    )}
-                  </div>
+              <div className="adm-table-wrap">
+                {loading ? <SkeletonRows rows={6} /> : paying.length === 0 ? (
+                  <EmptyState title="No customers yet">Customers will appear here once paid orders come in.</EmptyState>
+                ) : filtered.length === 0 ? (
+                  <EmptyState
+                    title="No customers match"
+                    action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => setSearchQuery('')}>Show all customers</button>}
+                  />
+                ) : (
+                  <table className="adm-table adm-table--stack">
+                    <thead>
+                      <tr>
+                        <th>Customer</th>
+                        <th className="adm-col-right" style={{ width: '96px' }}>Orders</th>
+                        <th className="adm-col-right" style={{ width: '140px' }}>Total spent</th>
+                        <th style={{ width: '140px' }}>Last order</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.map(customer => (
+                        <tr key={customer.email} data-open={panelOpen && panelEmail === customer.email} onClick={() => openPanel(customer.email, false)}>
+                          <td className="adm-td-main">
+                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                              <button
+                                type="button"
+                                className="adm-rowlink adm-truncate"
+                                title={customer.name || customer.email}
+                                aria-label={`Open ${customer.name || customer.email}`}
+                                onClick={e => { e.stopPropagation(); openPanel(customer.email, e.detail === 0); }}
+                              >
+                                <bdi>{customer.name || customer.email}</bdi>
+                              </button>
+                              {isVip(customer) && <span className="adm-tag adm-tag--accent">VIP</span>}
+                            </span>
+                            {customer.name && <span className="adm-cell-sub" title={customer.email}>{customer.email}</span>}
+                          </td>
+                          <td data-label="Orders" className="adm-col-right adm-num">{customer.orders}</td>
+                          <td data-label="Spent" className="adm-col-right adm-num">{formatAdminPrice(customer.totalSpent)}</td>
+                          <td data-label="Last order" className="adm-num">{formatDate(customer.lastOrderAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
               </div>
-            ))}
-          </div>
+            </>
+          )}
+        </>
+      )}
+
+      {view === 'accounts' && (
+        <>
+          <p className="adm-help" style={{ marginBottom: '1rem' }}>
+            Everyone who has created an account on the site, whether or not they have ordered.
+          </p>
+          {accountsError ? (
+            <Notice tone="error" action={<button type="button" className="adm-btn adm-btn--secondary" onClick={() => fetchAccounts(accountsPage)}>Try again</button>}>
+              {accountsError}
+            </Notice>
+          ) : (
+            <>
+              {accountsNote && <Notice>{accountsNote}</Notice>}
+              <div className="adm-table-wrap">
+                {!accounts ? <SkeletonRows rows={8} /> : accounts.length === 0 ? (
+                  <EmptyState title={accountsPage > 1 ? 'No more accounts' : 'No accounts yet'}>
+                    {accountsPage > 1 ? 'There is nothing on this page.' : 'Accounts appear here when people sign up on the site.'}
+                  </EmptyState>
+                ) : (
+                  <table className="adm-table adm-table--static adm-table--stack" aria-busy={accountsLoading}>
+                    <thead>
+                      <tr>
+                        <th>Email</th>
+                        <th style={{ width: '140px' }}>Created</th>
+                        <th style={{ width: '140px' }}>Last sign-in</th>
+                        <th className="adm-col-right" style={{ width: '96px' }}>Orders</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {accounts.map(a => (
+                        <tr key={a.id}>
+                          <td className="adm-td-main"><span className="adm-cell-main" title={a.email}>{a.email || 'No email address'}</span></td>
+                          <td data-label="Created" className="adm-num">{formatDate(a.created_at)}</td>
+                          <td data-label="Last sign-in" className="adm-num">{a.last_sign_in_at ? formatDate(a.last_sign_in_at) : 'Never'}</td>
+                          <td data-label="Orders" className="adm-col-right adm-num">{a.orders === null ? 'Unknown' : a.orders}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              {accounts && (accountsPage > 1 || accountsHasMore) && (
+                <div className="adm-pagination">
+                  <p className="adm-help adm-num">
+                    Page {accountsPage}{accountsTotal !== null ? ` of ${Math.max(1, Math.ceil(accountsTotal / 50))} · ${accountsTotal} ${plural(accountsTotal, 'account', 'accounts')}` : ''}
+                  </p>
+                  <div className="adm-pagination-buttons">
+                    <button type="button" className="adm-btn adm-btn--secondary" disabled={accountsPage <= 1 || accountsLoading} onClick={() => setAccountsPage(p => Math.max(1, p - 1))}>
+                      <Icon name="chevronLeft" size={18} />
+                      Previous
+                    </button>
+                    <button type="button" className="adm-btn adm-btn--secondary" disabled={!accountsHasMore || accountsLoading} onClick={() => setAccountsPage(p => p + 1)}>
+                      Next
+                      <Icon name="chevronRight" size={18} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {view === 'abandoned' && (
+        <>
+          <p className="adm-help" style={{ marginBottom: '1rem' }}>
+            {abandonedLoaded && !abandonedError && abandoned.length > 0
+              ? `${abandoned.length} ${plural(abandoned.length, 'shopper', 'shoppers')} started checkout in the last 30 days without buying.`
+              : 'Shoppers who started checkout in the last 30 days without buying.'}
+          </p>
+          {abandonedError ? (
+            <Notice tone="error" action={<button type="button" className="adm-btn adm-btn--secondary" onClick={fetchAbandoned}>Try again</button>}>
+              Could not load abandoned checkouts.
+            </Notice>
+          ) : (
+            <div className="adm-table-wrap">
+              {!abandonedLoaded ? <SkeletonRows rows={4} /> : abandoned.length === 0 ? (
+                <EmptyState title="No abandoned checkouts">Nobody has left a checkout unfinished in the last 30 days.</EmptyState>
+              ) : (
+                <table className="adm-table adm-table--static adm-table--stack">
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th style={{ width: '16%' }}>First name</th>
+                      <th style={{ width: '22%' }}>Basket</th>
+                      <th style={{ width: '130px' }}>Started</th>
+                      <th style={{ width: '132px' }}><span className="sr-only">Contact</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {abandoned.map(row => {
+                      const itemCount = (row.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 1), 0);
+                      return (
+                        <tr key={row.id}>
+                          <td className="adm-td-main"><span className="adm-cell-main" title={row.email}>{row.email}</span></td>
+                          <td data-label="First name">{row.first_name || 'Not given'}</td>
+                          <td data-label="Basket" className="adm-num">
+                            {itemCount} {plural(itemCount, 'item', 'items')} · {formatAdminPrice(Number(row.subtotal) || 0)}
+                          </td>
+                          <td data-label="Started" className="adm-num">{formatDate(row.created_at)}</td>
+                          <td className="adm-td-actions">
+                            <a
+                              href={`mailto:${encodeURIComponent(row.email)}?subject=${encodeURIComponent('You left something behind — Bloomingdew')}`}
+                              className="adm-link tap"
+                            >
+                              Email them
+                            </a>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <SlideOver
+        open={panelOpen && !!panelCustomer}
+        instant={panelInstant}
+        contentKey={panelEmail}
+        onClose={viaKeyboard => { setPanelInstant(viaKeyboard); setPanelOpen(false); }}
+        title={panelCustomer ? (panelCustomer.name || panelCustomer.email) : 'Customer'}
+      >
+        {panelCustomer && (
+          <>
+            <section className="adm-panel-section">
+              <p className="adm-wrap">
+                <a href={`mailto:${encodeURIComponent(panelCustomer.email)}`} className="adm-link">{panelCustomer.email}</a>
+                {isVip(panelCustomer) && <span className="adm-tag adm-tag--accent" style={{ marginLeft: '0.5rem' }}>VIP</span>}
+              </p>
+              <p className="adm-help">Customer since {formatDate(panelCustomer.firstOrderAt)}</p>
+              <div style={{ marginTop: '0.75rem' }}>
+                <div className="adm-kv"><span>Paid orders</span><span>{panelCustomer.orders}</span></div>
+                <div className="adm-kv"><span>Total spent</span><span>{formatAdminPrice(panelCustomer.totalSpent)}</span></div>
+              </div>
+            </section>
+            <section className="adm-panel-section">
+              <p className="adm-label">Orders ({panelCustomer.totalOrders ?? panelCustomer.orders}), every status</p>
+              <ul className="adm-items">
+                {panelCustomer.recentOrders.map(order => (
+                  <li key={order.id} style={{ alignItems: 'center' }}>
+                    <span style={{ minWidth: 0 }}>
+                      <span className="adm-item-name adm-num">#{order.id.slice(0, 8).toUpperCase()}</span>
+                      <span className="adm-item-meta">{formatDate(order.created_at)} · {order.itemCount} {plural(order.itemCount, 'item', 'items')}</span>
+                    </span>
+                    <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem' }}>
+                      {formatAdminPrice(order.total)}
+                      <StatusPill status={order.status} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {(panelCustomer.totalOrders ?? panelCustomer.orders) > panelCustomer.recentOrders.length && (
+                <p className="adm-help" style={{ marginTop: '0.5rem' }}>
+                  Showing {panelCustomer.recentOrders.length} most recent of {panelCustomer.totalOrders ?? panelCustomer.orders} orders.
+                </p>
+              )}
+            </section>
+          </>
         )}
-      </div>
+      </SlideOver>
     </div>
   );
 }

@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSession } from '../../../lib/supabase-admin';
 import { supabase } from '../../../lib/supabase';
-import { formatAdminPrice } from '../../../lib/adminCurrency';
 import { toast } from '../../../components/Toast';
+import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
+import { OrderedProducts, ProductPickGrid } from '../../../components/admin/ProductPicker';
 
 type Product = { id: number; name: string; price: number; product_images: { url: string }[] };
 
@@ -42,6 +43,8 @@ export default function CollectionsAdminPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Read once: "launches in the future" is judged against when the page opened.
+  const [now] = useState(() => Date.now());
 
   // Create card
   const [newTitle, setNewTitle] = useState('');
@@ -58,12 +61,7 @@ export default function CollectionsAdminPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [featuredMsg, setFeaturedMsg] = useState<string | null>(null); // collection id
 
-  useEffect(() => {
-    getSession().then(s => { if (!s) router.push('/admin/login'); });
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     const [colRes, prodRes] = await Promise.all([
       fetch('/api/admin/collections').then(r => r.json()).catch(() => ({ collections: [] })),
       supabase.from('products').select('id, name, price, product_images(url)').eq('available', true).order('name'),
@@ -71,7 +69,14 @@ export default function CollectionsAdminPage() {
     setCollections(colRes.collections || []);
     setProducts((prodRes.data as Product[]) || []);
     setLoading(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    getSession().then(s => {
+      if (!s) { router.push('/admin/login'); return; }
+      fetchData();
+    });
+  }, [router, fetchData]);
 
   const createCollection = async () => {
     if (!newTitle.trim() || creating) return;
@@ -191,222 +196,103 @@ export default function CollectionsAdminPage() {
 
   const selectedProducts = editIds.map(id => products.find(p => p.id === id)).filter((p): p is Product => p !== undefined);
 
-  const labelStyle: React.CSSProperties = { fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' };
-  const inputStyle: React.CSSProperties = { padding: '0.6rem 0.8rem', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C', outline: 'none', boxSizing: 'border-box' };
-  const darkButton: React.CSSProperties = { padding: '0.6rem 1.8rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer' };
-
   return (
-    <div>
-      <div className="adm-legacy" style={{ maxWidth: '1100px' }}>
-        <div style={{ marginBottom: '2.5rem' }}>
-          <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.6rem', fontWeight: 500, color: '#2C2C2C' }}>
-            Collections
-          </h2>
-        </div>
+    <div className="adm-page">
+      <PageHeader title="Collections" subtitle="Named groups of products." />
 
-        {/* Create card */}
-        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '2rem', marginBottom: '2rem' }}>
-          <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', fontWeight: 500, color: '#2C2C2C', marginBottom: '1.25rem' }}>
-            New Collection
-          </h3>
-          {createError && (
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C62828', marginBottom: '0.75rem' }}>{createError}</p>
-          )}
-          <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-            <div style={{ flex: '1 1 260px' }}>
-              <p style={labelStyle}>Title</p>
-              <input
-                value={newTitle}
-                onChange={e => setNewTitle(e.target.value)}
-                placeholder="e.g. Harmattan Drop"
-                style={{ ...inputStyle, width: '100%' }}
-              />
-            </div>
-            <div>
-              <p style={labelStyle}>Launch Date (optional)</p>
-              <input
-                type="datetime-local"
-                value={newLaunch}
-                onChange={e => setNewLaunch(e.target.value)}
-                style={inputStyle}
-              />
-            </div>
-            <button onClick={createCollection} disabled={creating || !newTitle.trim()} style={{ ...darkButton, opacity: creating || !newTitle.trim() ? 0.5 : 1 }}>
-              {creating ? 'Creating...' : 'Create'}
-            </button>
-          </div>
-        </div>
+      <Notice>
+        Collections are not shown on the site yet. Making one active or giving it a launch date changes nothing
+        for customers. The one thing that does reach the site is &quot;Feature on homepage&quot;, which copies a
+        collection&apos;s title and products into the homepage&apos;s first product section.
+      </Notice>
 
-        {/* Collection list */}
-        {loading ? (
-          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading collections...</p>
-        ) : collections.length === 0 ? (
-          <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '4rem', textAlign: 'center' }}>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>No collections yet</p>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#9A8F87' }}>Create your first collection above.</p>
+      <section className="adm-card adm-card--pad adm-section" aria-labelledby="new-collection">
+        <h2 id="new-collection" className="adm-section-title">New collection</h2>
+        {createError && <p role="alert" className="adm-bad" style={{ marginBottom: '0.75rem' }}>{createError}</p>}
+        <div style={{ display: 'flex', gap: '0.75rem 1rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+            <label className="adm-label" htmlFor="col-new-title">Title</label>
+            <input id="col-new-title" className="adm-input" value={newTitle} onChange={e => setNewTitle(e.target.value)} placeholder="e.g. Harmattan Drop" />
           </div>
-        ) : (
-          collections.map(c => {
-            const isOpen = expanded === c.id;
-            const count = isOpen ? editIds.length : c.productIds.length;
-            const launchFuture = c.launch_at && new Date(c.launch_at).getTime() > Date.now();
-            return (
-              <div key={c.id} style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', marginBottom: '1.25rem' }}>
-                {/* Header */}
-                <div
-                  style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1.25rem 1.5rem', cursor: 'pointer', flexWrap: 'wrap' }}
-                  onClick={() => toggleExpand(c)}
-                >
-                  <div style={{ flex: 1, minWidth: '200px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                      <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.1rem', fontWeight: 500, color: '#2C2C2C' }}>{c.title}</p>
-                      <span style={{
-                        padding: '0.15rem 0.55rem', fontFamily: "'Jost', sans-serif", fontSize: '0.6rem',
-                        letterSpacing: '0.12em', textTransform: 'uppercase',
-                        backgroundColor: c.active ? '#E8F5E9' : '#F5F5F5',
-                        color: c.active ? '#2E7D32' : '#9A8F87',
-                      }}>
-                        {c.active ? 'Active' : 'Inactive'}
-                      </span>
-                      {featuredMsg === c.id && (
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2E7D32' }}>Now on the homepage ✓</span>
-                      )}
-                    </div>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87', marginTop: '0.25rem' }}>
-                      {count} product{count !== 1 ? 's' : ''}
-                      {launchFuture && c.launch_at && (
-                        <span style={{ color: '#C9A882' }}> · Launches {formatLaunch(c.launch_at)}</span>
-                      )}
-                    </p>
+          <div style={{ flex: '0 1 240px', minWidth: 0 }}>
+            <label className="adm-label" htmlFor="col-new-launch">Launch date (optional)</label>
+            <input id="col-new-launch" type="datetime-local" className="adm-input" value={newLaunch} onChange={e => setNewLaunch(e.target.value)} />
+          </div>
+          <button type="button" className="adm-btn adm-btn--primary" onClick={createCollection} disabled={creating || !newTitle.trim()}>
+            {creating ? 'Creating…' : 'Create'}
+          </button>
+        </div>
+      </section>
+
+      {loading ? (
+        <div className="adm-table-wrap"><SkeletonRows rows={3} /></div>
+      ) : collections.length === 0 ? (
+        <div className="adm-table-wrap"><EmptyState title="No collections yet">Create your first collection above.</EmptyState></div>
+      ) : (
+        collections.map(c => {
+          const isOpen = expanded === c.id;
+          const count = isOpen ? editIds.length : c.productIds.length;
+          const launchFuture = c.launch_at && new Date(c.launch_at).getTime() > now;
+          return (
+            <section key={c.id} className="adm-card" style={{ marginBottom: '1rem' }} aria-label={c.title}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem 1rem', padding: '1rem 1.25rem', flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem 0.75rem', flexWrap: 'wrap' }}>
+                    <h2 className="adm-section-title adm-wrap" style={{ marginBottom: 0 }}>{c.title}</h2>
+                    <span className="adm-pill" data-tone={c.active ? 'good' : 'waiting'}>{c.active ? 'Active' : 'Inactive'}</span>
+                    {featuredMsg === c.id && <span role="status" className="adm-good">Now on the homepage</span>}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }} onClick={e => e.stopPropagation()}>
-                    <button
-                      onClick={() => featureOnHomepage(c)}
-                      style={{ padding: '0.45rem 1rem', backgroundColor: '#C9A882', color: '#FFFFFF', border: 'none', fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer' }}
-                    >
-                      Feature on Homepage
-                    </button>
-                    <button
-                      onClick={() => toggleActive(c)}
-                      style={{ padding: '0.45rem 1rem', backgroundColor: 'transparent', color: '#9A8F87', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer' }}
-                    >
-                      {c.active ? 'Deactivate' : 'Activate'}
-                    </button>
-                    <span style={{ color: '#9A8F87', fontSize: '0.8rem' }} onClick={() => toggleExpand(c)}>{isOpen ? '▲' : '▼'}</span>
+                  <p className="adm-help">
+                    {count} product{count !== 1 ? 's' : ''}
+                    {launchFuture && c.launch_at ? ` · Launches ${formatLaunch(c.launch_at)}` : ''}
+                  </p>
+                </div>
+                <div className="adm-row-actions">
+                  <button type="button" className="adm-btn adm-btn--accent" onClick={() => featureOnHomepage(c)}>Feature on homepage</button>
+                  <button type="button" className="adm-btn adm-btn--secondary" onClick={() => toggleActive(c)}>{c.active ? 'Deactivate' : 'Activate'}</button>
+                  <button type="button" className="adm-btn adm-btn--secondary" aria-expanded={isOpen} onClick={() => toggleExpand(c)}>{isOpen ? 'Close' : 'Edit'}</button>
+                </div>
+              </div>
+
+              {isOpen && (
+                <div style={{ borderTop: '1px solid var(--adm-line)', padding: '1.25rem' }}>
+                  {errorMsg && <p role="alert" className="adm-bad" style={{ marginBottom: '0.75rem' }}>{errorMsg}</p>}
+                  <div className="adm-form-grid" style={{ marginBottom: '1.25rem' }}>
+                    <div>
+                      <label className="adm-label" htmlFor={`col-title-${c.id}`}>Title</label>
+                      <input id={`col-title-${c.id}`} className="adm-input" value={editTitle} onChange={e => setEditTitle(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="adm-label" htmlFor={`col-launch-${c.id}`}>Launch date</label>
+                      <input id={`col-launch-${c.id}`} type="datetime-local" className="adm-input" value={editLaunch} onChange={e => setEditLaunch(e.target.value)} />
+                    </div>
+                  </div>
+
+                  <OrderedProducts label="In this collection, in order" products={selectedProducts} onMove={moveProduct} onRemove={toggleProduct} />
+
+                  <p className="adm-label">Choose products</p>
+                  <ProductPickGrid
+                    products={products}
+                    isSelected={pid => editIds.includes(pid)}
+                    onToggle={toggleProduct}
+                    search={search}
+                    onSearch={setSearch}
+                    searchLabel={`Search products to add to ${c.title}`}
+                  />
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1.25rem' }}>
+                    <button type="button" className="adm-btn adm-btn--danger" onClick={() => deleteCollection(c.id)}>Delete collection</button>
+                    <div className="adm-row-actions">
+                      {saveMsg && <span role="status" className="adm-good">Saved</span>}
+                      <button type="button" className="adm-btn adm-btn--primary" onClick={() => saveCollection(c.id)}>Save</button>
+                    </div>
                   </div>
                 </div>
-
-                {/* Expanded editor */}
-                {isOpen && (
-                  <div style={{ borderTop: '1px solid #E8DDD3', padding: '1.5rem' }}>
-                    {errorMsg && (
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#C62828', marginBottom: '0.75rem' }}>{errorMsg}</p>
-                    )}
-                    <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
-                      <div style={{ flex: '1 1 260px' }}>
-                        <p style={labelStyle}>Title</p>
-                        <input value={editTitle} onChange={e => setEditTitle(e.target.value)} style={{ ...inputStyle, width: '100%' }} />
-                      </div>
-                      <div>
-                        <p style={labelStyle}>Launch Date</p>
-                        <input type="datetime-local" value={editLaunch} onChange={e => setEditLaunch(e.target.value)} style={inputStyle} />
-                      </div>
-                    </div>
-
-                    {/* Selected products */}
-                    {selectedProducts.length > 0 && (
-                      <div style={{ marginBottom: '1.5rem' }}>
-                        <p style={labelStyle}>Currently Selected</p>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                          {selectedProducts.map((p, idx) => (
-                            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.4rem 0.8rem', backgroundColor: '#FAF7F4', border: '1px solid #C9A882' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', marginRight: '0.25rem' }}>
-                                <button
-                                  onClick={() => moveProduct(idx, -1)}
-                                  disabled={idx === 0}
-                                  style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#D4C4B5' : '#9A8F87', fontSize: '0.65rem', lineHeight: 1, padding: '1px 3px' }}
-                                  title="Move up"
-                                >▲</button>
-                                <button
-                                  onClick={() => moveProduct(idx, 1)}
-                                  disabled={idx === selectedProducts.length - 1}
-                                  style={{ background: 'none', border: 'none', cursor: idx === selectedProducts.length - 1 ? 'default' : 'pointer', color: idx === selectedProducts.length - 1 ? '#D4C4B5' : '#9A8F87', fontSize: '0.65rem', lineHeight: 1, padding: '1px 3px' }}
-                                  title="Move down"
-                                >▼</button>
-                              </div>
-                              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', flex: 1 }}>{p.name}</span>
-                              <button onClick={() => toggleProduct(p.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9A8F87', fontSize: '0.8rem' }}>✕</button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Search */}
-                    <input
-                      placeholder="Search products..."
-                      value={search}
-                      onChange={e => setSearch(e.target.value)}
-                      style={{ ...inputStyle, width: '100%', marginBottom: '1rem', padding: '0.5rem 0.75rem', fontSize: '0.82rem' }}
-                    />
-
-                    {/* All products grid */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '1rem' }}>
-                      {products.filter(p => p.name.toLowerCase().includes(search.toLowerCase())).map(product => {
-                        const selected = editIds.includes(product.id);
-                        return (
-                          <div key={product.id} style={{
-                            display: 'flex', gap: '0.75rem', alignItems: 'center',
-                            padding: '0.75rem', border: `1px solid ${selected ? '#C9A882' : '#E8DDD3'}`,
-                            backgroundColor: selected ? '#FAF7F4' : '#FFFFFF',
-                            cursor: 'pointer',
-                          }} onClick={() => toggleProduct(product.id)}>
-                            <div style={{ width: '44px', height: '56px', flexShrink: 0, overflow: 'hidden', background: 'linear-gradient(150deg, #F0E8E0, #D4C4B5)' }}>
-                              {product.product_images?.[0] && (
-                                <img src={product.product_images[0].url} alt={product.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                              )}
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2C2C2C', marginBottom: '0.2rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {product.name}
-                              </p>
-                              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{formatAdminPrice(product.price)}</p>
-                            </div>
-                            <div style={{
-                              width: '20px', height: '20px', flexShrink: 0, borderRadius: '50%',
-                              border: `2px solid ${selected ? '#C9A882' : '#E8DDD3'}`,
-                              backgroundColor: selected ? '#C9A882' : 'transparent',
-                              display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            }}>
-                              {selected && <span style={{ color: '#FAF7F4', fontSize: '0.6rem' }}>✓</span>}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Actions */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem' }}>
-                      <button
-                        onClick={() => deleteCollection(c.id)}
-                        style={{ padding: '0.6rem 1.2rem', backgroundColor: 'transparent', color: '#C62828', border: '1px solid #E8DDD3', fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer' }}
-                      >
-                        Delete
-                      </button>
-                      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                        {saveMsg && (
-                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#2E7D32' }}>{saveMsg}</span>
-                        )}
-                        <button onClick={() => saveCollection(c.id)} style={darkButton}>Save</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+              )}
+            </section>
+          );
+        })
+      )}
     </div>
   );
 }

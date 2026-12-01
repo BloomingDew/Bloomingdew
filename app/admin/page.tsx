@@ -1,14 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession } from '../../lib/supabase-admin';
 import { formatAdminPrice } from '../../lib/adminCurrency';
-import { useAdminCounts, type LowStockItem } from '../../components/admin/AdminShell';
+import { useAdminCounts } from '../../components/admin/AdminShell';
 import { PageHeader, StatTile, Notice, SkeletonRows } from '../../components/admin/ui';
 import { orderStatusLabel } from '../../components/admin/StatusPill';
-import SlideOver from '../../components/admin/SlideOver';
 import Icon from '../../components/admin/icons';
 
 type Analytics = {
@@ -61,8 +60,6 @@ export default function AdminTodayPage() {
   const [analyticsFailed, setAnalyticsFailed] = useState(false);
   const [activity, setActivity] = useState<Activity[] | null>(null);
   const [showAllActivity, setShowAllActivity] = useState(false);
-  const [stockOpen, setStockOpen] = useState(false);
-  const [stockInstant, setStockInstant] = useState(false);
 
   useEffect(() => {
     getSession().then(session => {
@@ -80,23 +77,10 @@ export default function AdminTodayPage() {
     });
   }, [router, refresh]);
 
-  const lowStock: LowStockItem[] = useMemo(() => counts?.lowStock ?? [], [counts]);
+  const lowStock = counts?.lowStock ?? [];
   const soldOut = counts?.soldOutSizes ?? lowStock.filter(i => i.quantity <= 0).length;
   const runningLow = counts?.lowStockSizes ?? lowStock.filter(i => i.quantity > 0).length;
   const stockTotal = soldOut + runningLow;
-
-  // Sold-out first, then by product, so the worst is at the top of the panel.
-  const stockByProduct = useMemo(() => {
-    const groups = new Map<number, { name: string; items: LowStockItem[] }>();
-    for (const item of lowStock) {
-      const g = groups.get(item.product_id) ?? { name: item.name, items: [] };
-      g.items.push(item);
-      groups.set(item.product_id, g);
-    }
-    return [...groups.entries()]
-      .map(([id, g]) => ({ id, ...g, soldOut: g.items.filter(i => i.quantity <= 0).length }))
-      .sort((a, b) => b.soldOut - a.soldOut || a.name.localeCompare(b.name));
-  }, [lowStock]);
 
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -124,7 +108,7 @@ export default function AdminTodayPage() {
       title: `${plural(counts.unreadEnquiries, 'message', 'messages')} to answer`,
       detail: 'Unread enquiries. Newsletter sign-ups are not counted.',
       clear: 'No messages waiting for a reply.',
-      action: <Link href="/admin/enquiries" className="adm-btn adm-btn--primary">Read messages</Link>,
+      action: <Link href="/admin/enquiries?status=unread" className="adm-btn adm-btn--primary">Read messages</Link>,
     },
     {
       key: 'stock',
@@ -135,15 +119,8 @@ export default function AdminTodayPage() {
         runningLow > 0 ? `${count(runningLow)} with ${count(counts.lowStockThreshold)} or fewer left` : '',
       ].filter(Boolean).join(' · '),
       clear: 'Ready-to-wear stock is healthy.',
-      action: (
-        <button
-          type="button"
-          className="adm-btn adm-btn--primary"
-          onClick={e => { setStockInstant(e.detail === 0); setStockOpen(true); }}
-        >
-          Review stock
-        </button>
-      ),
+      // Sold-out sizes first when there are any; otherwise the ones running low.
+      action: <Link href={soldOut > 0 ? '/admin/stock?filter=out' : '/admin/stock?filter=low'} className="adm-btn adm-btn--primary">Review stock</Link>,
     },
     {
       key: 'abandoned',
@@ -151,7 +128,7 @@ export default function AdminTodayPage() {
       title: `${plural(counts.abandonedCheckouts7d ?? 0, 'checkout', 'checkouts')} abandoned in the last 7 days`,
       detail: 'Shoppers who started paying and did not finish.',
       clear: 'No abandoned checkouts in the last 7 days.',
-      action: <Link href="/admin/customers" className="adm-btn adm-btn--primary">See who</Link>,
+      action: <Link href="/admin/customers?view=abandoned" className="adm-btn adm-btn--primary">See who</Link>,
     },
   ] : [];
 
@@ -281,37 +258,6 @@ export default function AdminTodayPage() {
           </button>
         )}
       </section>
-
-      <SlideOver
-        title="Ready-to-wear stock"
-        open={stockOpen}
-        instant={stockInstant}
-        onClose={viaKeyboard => { setStockInstant(viaKeyboard); setStockOpen(false); }}
-      >
-        <p className="adm-help" style={{ marginBottom: '1rem' }}>
-          Sizes that are sold out, or have {count(counts?.lowStockThreshold ?? 0)} or fewer left. Made-to-order pieces
-          are not listed. Open a product to update its stock. You can change the alert level
-          in <Link href="/admin/settings" className="adm-link">Settings</Link>.
-        </p>
-        {stockByProduct.map(group => (
-          <div key={group.id} className="adm-panel-section">
-            <div className="adm-panel-section-head">
-              <p className="adm-item-name">{group.name}</p>
-              <Link href={`/admin/products/${group.id}`} className="adm-btn adm-btn--secondary">Open</Link>
-            </div>
-            <ul className="adm-items">
-              {group.items.map(item => (
-                <li key={`${item.colour ?? ''}-${item.size}`}>
-                  <span className="adm-wrap">{item.colour ? `${item.colour}, ` : ''}size {item.size}</span>
-                  <span style={{ color: item.quantity <= 0 ? 'var(--adm-red)' : undefined, fontWeight: item.quantity <= 0 ? 500 : 400 }}>
-                    {item.quantity <= 0 ? 'Sold out' : `${count(item.quantity)} left`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </SlideOver>
     </div>
   );
 }
