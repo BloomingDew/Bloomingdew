@@ -17,6 +17,7 @@ type Customer = {
   email: string;
   name: string;
   orders: number;
+  totalOrders: number;
   totalSpent: number;
   lastOrderAt: string;
   firstOrderAt: string;
@@ -159,7 +160,7 @@ export default function CustomersPage() {
                     </p>
                     <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.8rem', color: '#9A8F87' }}>{formatDate(row.created_at)}</p>
                     <a
-                      href={`mailto:${row.email}?subject=${encodeURIComponent('You left something behind — Bloomingdew')}`}
+                      href={`mailto:${encodeURIComponent(row.email)}?subject=${encodeURIComponent('You left something behind — Bloomingdew')}`}
                       style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: '#C9A882', textDecoration: 'none' }}
                     >
                       Email them
@@ -227,7 +228,7 @@ export default function CustomersPage() {
                 {expanded === customer.email && (
                   <div style={{ borderTop: '1px solid #E8DDD3', padding: '1.25rem 1.5rem', backgroundColor: '#FAF7F4' }}>
                     <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.75rem' }}>
-                      Orders ({customer.orders}) — customer since {formatDate(customer.firstOrderAt)}
+                      Orders ({customer.totalOrders ?? customer.orders}) — customer since {formatDate(customer.firstOrderAt)}
                     </p>
                     {customer.recentOrders.map(order => (
                       <div key={order.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', padding: '0.6rem 0', borderBottom: '1px solid #F0E9E2', flexWrap: 'wrap' }}>
@@ -249,9 +250,9 @@ export default function CustomersPage() {
                         </div>
                       </div>
                     ))}
-                    {customer.orders > customer.recentOrders.length && (
+                    {(customer.totalOrders ?? customer.orders) > customer.recentOrders.length && (
                       <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginTop: '0.6rem' }}>
-                        Showing {customer.recentOrders.length} most recent of {customer.orders} orders.
+                        Showing {customer.recentOrders.length} most recent of {customer.totalOrders ?? customer.orders} orders.
                       </p>
                     )}
                   </div>

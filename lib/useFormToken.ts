@@ -10,10 +10,33 @@ import { useEffect, useState } from 'react';
 export function useFormToken(): string {
   const [token, setToken] = useState('');
   useEffect(() => {
-    fetch('/api/enquiry')
-      .then(r => r.json())
-      .then(d => { if (d?.token) setToken(d.token); })
-      .catch(() => {});
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    // Tokens expire after 2 hours, so a tab left open would otherwise submit
+    // a dead one. Fetch a fresh token well inside that window, and retry soon
+    // if a fetch fails (e.g. a brief connection drop on page load).
+    const REFRESH_MS = 45 * 60 * 1000;
+    const RETRY_MS = 5_000;
+
+    const load = () => {
+      fetch('/api/enquiry', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(d => {
+          if (cancelled) return;
+          if (d?.token) setToken(d.token);
+          timer = setTimeout(load, d?.token ? REFRESH_MS : RETRY_MS);
+        })
+        .catch(() => {
+          if (!cancelled) timer = setTimeout(load, RETRY_MS);
+        });
+    };
+    load();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, []);
   return token;
 }

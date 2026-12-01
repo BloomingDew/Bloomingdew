@@ -103,8 +103,17 @@ export async function POST(req: NextRequest) {
 
   const { data: created, error } = await supabaseService
     .from('products').insert(product).select().single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
+  if (error) {
+    // products.slug is unique — the usual cause is a second product (or a
+    // second press of Save) with the same name.
+    if (error.code === '23505') {
+      return NextResponse.json(
+        { error: 'A product with this name already exists. If you just saved it, open it from the Products list; otherwise choose a different name.' },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
 
   // Colours first — the stock rows reference them by index (the create form
   // has no colour ids yet, so it sends colourIndex).
@@ -240,28 +249,41 @@ export async function DELETE(req: NextRequest) {
   }
 
   // Collect storage paths before the rows disappear.
-  const { data: imageRows } = await supabaseService
+  const { data: imageRows, error: imageReadError } = await supabaseService
     .from('product_images').select('url').in('product_id', ids);
+  if (imageReadError) return NextResponse.json({ error: imageReadError.message }, { status: 500 });
 
-  const results = await Promise.all([
-    supabaseService.from('product_images').delete().in('product_id', ids),
-    supabaseService.from('product_size_inventory').delete().in('product_id', ids),
-    supabaseService.from('product_colours').delete().in('product_id', ids),
-  ]);
-  const relatedError = results.find(r => r.error)?.error;
-  if (relatedError) return NextResponse.json({ error: relatedError.message }, { status: 500 });
-
+  // Delete the product rows first, in one statement. Images, stock and colours
+  // go with them through ON DELETE CASCADE, so a failure here leaves the
+  // product fully intact instead of half-deleted.
   const { error } = await supabaseService.from('products').delete().in('id', ids);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Best-effort storage cleanup — the DB rows are already gone.
-  const paths = (imageRows || [])
-    .map(r => storagePathFromUrl(r.url))
-    .filter((p): p is string => p !== null);
-  if (paths.length > 0) {
-    await supabaseService.storage.from('product-image').remove(paths);
+  // Best-effort storage cleanup — the DB rows are already gone. Skip any file
+  // another product's photo still points at.
+  const urls = [...new Set((imageRows || []).map(r => r.url as string).filter(Boolean))];
+  let warning: string | undefined;
+  if (urls.length > 0) {
+    const { data: stillUsed, error: usedError } = await supabaseService
+      .from('product_images').select('url').in('url', urls);
+    if (usedError) {
+      warning = 'Product deleted, but its photo files could not be checked and were left in storage.';
+    } else {
+      const keep = new Set((stillUsed || []).map(r => r.url as string));
+      const paths = urls
+        .filter(u => !keep.has(u))
+        .map(u => storagePathFromUrl(u))
+        .filter((p): p is string => p !== null);
+      if (paths.length > 0) {
+        const { error: storageError } = await supabaseService.storage.from('product-image').remove(paths);
+        if (storageError) {
+          console.error('[products] storage cleanup failed:', storageError.message);
+          warning = 'Product deleted, but some photo files could not be removed from storage.';
+        }
+      }
+    }
   }
 
   logActivity({ adminEmail: admin.user.email, action: 'delete', entity: 'product', entityId: ids.join(',') });
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, warning });
 }

@@ -7,7 +7,7 @@ import { getSession, supabaseAuth } from '../../lib/supabase-admin';
 import { formatAdminPrice } from '../../lib/adminCurrency';
 import { toast } from '../../components/Toast';
 
-type LowStockItem = { product_id: number; size: string; quantity: number; products: { name: string } | { name: string }[] | null; product_colours?: { name: string } | { name: string }[] | null };
+type LowStockItem = { product_id: number; name: string; colour: string | null; size: string; quantity: number };
 
 type Analytics = {
   perDay: { date: string; revenue: number; orders: number }[];
@@ -23,8 +23,12 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const [lowStock, setLowStock] = useState<LowStockItem[]>([]);
   const [unreadEnquiries, setUnreadEnquiries] = useState(0);
-  const [pendingOrders, setPendingOrders] = useState(0);
-  const [completedRevenue, setCompletedRevenue] = useState<number | null>(null);
+  // Paid orders waiting to be shipped ("New Order" on the Orders screen).
+  const [newOrders, setNewOrders] = useState(0);
+  // Paid + shipped + delivered, all time.
+  const [revenue, setRevenue] = useState<number | null>(null);
+  const [showLowStock, setShowLowStock] = useState(false);
+  const [countsError, setCountsError] = useState('');
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [activity, setActivity] = useState<{ id: number; admin_email: string | null; action: string; entity: string; entity_id: string | null; details: Record<string, unknown> | null; created_at: string }[]>([]);
   const [showActivity, setShowActivity] = useState(false);
@@ -76,15 +80,19 @@ export default function AdminDashboardPage() {
     try {
       const res = await fetch('/api/admin/counts');
       if (res.ok) {
-        const { unreadEnquiries, pendingOrders, deliveredRevenue, lowStock, lowStockThreshold: threshold } = await res.json();
+        const { unreadEnquiries, newOrders, revenue, lowStock, lowStockError, lowStockThreshold: threshold } = await res.json();
         setLowStock(lowStock || []);
         setUnreadEnquiries(unreadEnquiries || 0);
-        setPendingOrders(pendingOrders || 0);
-        setCompletedRevenue(deliveredRevenue ?? 0);
+        setNewOrders(newOrders || 0);
+        setRevenue(revenue ?? 0);
         if (threshold !== undefined) setLowStockThreshold(String(threshold));
+        setCountsError(lowStockError || '');
+      } else {
+        // Say so rather than show zeros that look like real numbers.
+        setCountsError('Could not load the order, enquiry and revenue numbers. Reload the page to try again.');
       }
     } catch {
-      // Leave the defaults; the dashboard still works without alert counts.
+      setCountsError('Could not load the order, enquiry and revenue numbers. Reload the page to try again.');
     }
     try {
       const res = await fetch('/api/admin/analytics');
@@ -139,34 +147,15 @@ export default function AdminDashboardPage() {
           Dashboard
         </h1>
 
-        {/* Low stock alerts */}
-        {lowStock.length > 0 && (
-          <div style={{ backgroundColor: '#FFF3E0', border: '1px solid #FFB74D', padding: '1rem 1.5rem', marginBottom: '2rem', display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
-            <span style={{ fontSize: '1.2rem' }}>⚠️</span>
-            <div>
-              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', fontWeight: 500, color: '#E65100', marginBottom: '0.4rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                Low Stock Alert — {lowStock.length} size{lowStock.length !== 1 ? 's' : ''} running low
-              </p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                {lowStock.map((item, i) => (
-                  <span key={i} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#E65100', backgroundColor: '#FFE0B2', padding: '0.2rem 0.6rem' }}>
-                    {(item.products as { name?: string } | null)?.name ?? (Array.isArray(item.products) ? item.products[0]?.name : '')}
-                    {(() => {
-                      const c = Array.isArray(item.product_colours) ? item.product_colours[0] : item.product_colours;
-                      return c?.name ? ` · ${c.name}` : '';
-                    })()} — {item.size}: {item.quantity} left
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
+        {countsError && (
+          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', marginBottom: '1rem' }}>{countsError}</p>
         )}
 
         {/* Needs attention + lifetime revenue */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
-          <Link href="/admin/orders" style={{ textDecoration: 'none', backgroundColor: pendingOrders > 0 ? '#FFFBEA' : '#FFFFFF', border: `1px solid ${pendingOrders > 0 ? '#F59E0B' : '#E8DDD3'}`, padding: '1.2rem 1.5rem', display: 'block' }}>
-            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: pendingOrders > 0 ? '#92400E' : '#9A8F87', marginBottom: '0.4rem' }}>Pending Orders</p>
-            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: pendingOrders > 0 ? '#B45309' : '#2C2C2C' }}>{pendingOrders}</p>
+          <Link href="/admin/orders" style={{ textDecoration: 'none', backgroundColor: newOrders > 0 ? '#FFFBEA' : '#FFFFFF', border: `1px solid ${newOrders > 0 ? '#F59E0B' : '#E8DDD3'}`, padding: '1.2rem 1.5rem', display: 'block' }}>
+            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: newOrders > 0 ? '#92400E' : '#9A8F87', marginBottom: '0.4rem' }}>New Orders (to ship)</p>
+            <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: newOrders > 0 ? '#B45309' : '#2C2C2C' }}>{newOrders}</p>
           </Link>
           <Link href="/admin/enquiries" style={{ textDecoration: 'none', backgroundColor: unreadEnquiries > 0 ? '#FFFBEA' : '#FFFFFF', border: `1px solid ${unreadEnquiries > 0 ? '#F59E0B' : '#E8DDD3'}`, padding: '1.2rem 1.5rem', display: 'block' }}>
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: unreadEnquiries > 0 ? '#92400E' : '#9A8F87', marginBottom: '0.4rem' }}>Unread Enquiries</p>
@@ -174,13 +163,39 @@ export default function AdminDashboardPage() {
           </Link>
           <div style={{ backgroundColor: '#2C2C2C', padding: '1.2rem 1.5rem', border: '1px solid #2C2C2C' }}>
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.4rem' }}>
-              Revenue (Delivered, all time)
+              Revenue (paid orders, all time)
             </p>
             <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '2rem', fontWeight: 500, color: '#FAF7F4' }}>
-              {completedRevenue === null ? '—' : formatAdminPrice(completedRevenue)}
+              {revenue === null ? '—' : formatAdminPrice(revenue)}
             </p>
           </div>
         </div>
+
+        {/* Low stock alert — ready-to-wear only, collapsed until clicked */}
+        {lowStock.length > 0 && (
+          <div style={{ backgroundColor: '#FFF3E0', border: '1px solid #FFB74D', padding: '1rem 1.5rem', marginBottom: '2rem' }}>
+            <button
+              type="button"
+              onClick={() => setShowLowStock(v => !v)}
+              aria-expanded={showLowStock}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', background: 'none', border: 'none', cursor: 'pointer', padding: 0, gap: '1rem', textAlign: 'left' }}
+            >
+              <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', fontWeight: 500, color: '#E65100', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                <span aria-hidden="true">⚠️ </span>Low Stock Alert — {lowStock.length} size{lowStock.length !== 1 ? 's' : ''} running low
+              </span>
+              <span style={{ color: '#E65100', fontSize: '0.8rem' }}>{showLowStock ? '▲' : '▼'}</span>
+            </button>
+            {showLowStock && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.8rem' }}>
+                {lowStock.map(item => (
+                  <Link key={`${item.product_id}-${item.colour ?? ''}-${item.size}`} href={`/admin/products/${item.product_id}`} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#E65100', backgroundColor: '#FFE0B2', padding: '0.2rem 0.6rem', textDecoration: 'none' }}>
+                    {item.name}{item.colour ? ` · ${item.colour}` : ''} — {item.size}: {item.quantity} left
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Sales analytics */}
         {analytics && (

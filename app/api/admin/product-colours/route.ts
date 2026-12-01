@@ -1,15 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdminUser, supabaseService } from '../../../../lib/admin-server';
+import { getAdmin, getAdminUser, supabaseService } from '../../../../lib/admin-server';
+import { logActivity } from '../../../../lib/activity';
 
 // Admin product_colours writes via the service role.
 
 const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-const storagePathFromUrl = (url: string): string | null => {
-  const marker = '/product-image/';
-  const idx = url.indexOf(marker);
-  return idx !== -1 ? url.slice(idx + marker.length) : null;
-};
 
 // POST — add a colour, returns the created row.
 export async function POST(req: NextRequest) {
@@ -29,28 +24,43 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ colour: data });
 }
 
-// DELETE — { id }. Deletes the colour, its image rows, and their storage files.
+// DELETE — { id }. Owner-only. Removes the colour and (by cascade) its stock
+// rows. Photos tagged with the colour are KEPT and become untagged — neither
+// the image rows nor the storage files are deleted.
 export async function DELETE(req: NextRequest) {
-  if (!(await getAdminUser())) return unauthorized();
+  const admin = await getAdmin();
+  if (!admin) return unauthorized();
+  if (admin.role !== 'owner') {
+    return NextResponse.json({ error: 'Only the owner can delete colours.' }, { status: 403 });
+  }
 
   const { id } = await req.json();
-  if (!id) return NextResponse.json({ error: 'id is required.' }, { status: 400 });
+  if (!id || typeof id !== 'string') {
+    return NextResponse.json({ error: 'id is required.' }, { status: 400 });
+  }
 
-  const { data: imageRows } = await supabaseService
-    .from('product_images').select('url').eq('colour_id', id);
+  const { data: colour, error: findError } = await supabaseService
+    .from('product_colours').select('id, product_id, name').eq('id', id).maybeSingle();
+  if (findError) return NextResponse.json({ error: findError.message }, { status: 500 });
+  if (!colour) return NextResponse.json({ error: 'Colour not found.' }, { status: 404 });
 
-  const { error: imgError } = await supabaseService.from('product_images').delete().eq('colour_id', id);
-  if (imgError) return NextResponse.json({ error: imgError.message }, { status: 500 });
+  // Untag explicitly rather than relying only on the foreign key's
+  // ON DELETE SET NULL, so the photos survive whatever the constraint says.
+  const { error: untagError } = await supabaseService
+    .from('product_images').update({ colour_id: null }).eq('colour_id', id);
+  if (untagError) return NextResponse.json({ error: untagError.message }, { status: 500 });
 
   const { error } = await supabaseService.from('product_colours').delete().eq('id', id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const paths = (imageRows || [])
-    .map(r => storagePathFromUrl(r.url))
-    .filter((p): p is string => p !== null);
-  if (paths.length > 0) {
-    await supabaseService.storage.from('product-image').remove(paths);
-  }
+  // The colour's stock rows went with it; keep the product's stock total honest.
+  const { error: refreshError } = await supabaseService
+    .rpc('refresh_product_stock_total', { p_product_id: colour.product_id });
+  if (refreshError) console.error('[product-colours] stock total refresh failed:', refreshError.message);
 
+  logActivity({
+    adminEmail: admin.user.email, action: 'delete', entity: 'product_colour',
+    entityId: id, details: { name: colour.name, product_id: colour.product_id },
+  });
   return NextResponse.json({ success: true });
 }

@@ -11,11 +11,20 @@ type Order = {
   customer_name: string;
   customer_email: string;
   customer_phone: string;
-  shipping_address: { address: string; city: string; postcode: string; country: string };
-  items: { id: number; name: string; size: string; quantity: number; price: string | number }[];
+  shipping_address: { address: string; apartment?: string | null; city: string; postcode: string; country: string };
+  items: { id: number; name: string; size: string; colour?: string | null; quantity: number; price: string | number }[];
   subtotal: number;
   shipping_cost: number;
+  tax_usd?: number | null;
+  discount_code?: string | null;
+  discount_usd?: number | null;
   total: number;
+  // Square and Paystack orders record payment_provider + payment_id; the older
+  // Stripe path recorded payment_method + payment_intent_id.
+  payment_provider?: string | null;
+  payment_id?: string | null;
+  payment_method?: string | null;
+  payment_intent_id?: string | null;
   status: string;
   notes: string;
   tracking_number?: string;
@@ -57,6 +66,11 @@ export default function OrdersPage() {
   const [bulkStatus, setBulkStatus] = useState('shipped');
   const [trackingValues, setTrackingValues] = useState<Record<string, { number: string; url: string }>>({});
   const [unsavedNotes, setUnsavedNotes] = useState<Set<string>>(new Set());
+  const [statusCounts, setStatusCounts] = useState<Record<string, number> | null>(null);
+  const [loadError, setLoadError] = useState('');
+  // Shipping-email failures stay on screen until dismissed (a toast is gone
+  // in five seconds, and the customer still needs to be told).
+  const [emailNotice, setEmailNotice] = useState('');
 
   useEffect(() => {
     getSession().then(s => {
@@ -76,14 +90,20 @@ export default function OrdersPage() {
       if (q) params.set('q', q);
       if (status && status !== 'all') params.set('status', status);
       const res = await fetch(`/api/admin/orders?${params}`);
-      if (!res.ok) throw new Error();
-      const { orders: data, total: t, perPage: pp } = await res.json();
+      if (!res.ok) {
+        const { error } = await res.json().catch(() => ({ error: '' }));
+        throw new Error(error || `the server answered ${res.status}`);
+      }
+      const { orders: data, total: t, perPage: pp, statusCounts: counts } = await res.json();
       setOrders(data || []);
       setTotal(t || 0);
       if (pp) setPerPage(pp);
-    } catch {
+      setStatusCounts(counts || null);
+      setLoadError('');
+    } catch (err) {
       setOrders([]);
       setTotal(0);
+      setLoadError(`Could not load orders: ${err instanceof Error ? err.message : 'please try again'}.`);
     }
     setLoading(false);
   };
@@ -97,21 +117,76 @@ export default function OrdersPage() {
     setSelected(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
   };
 
+  // Sends the "your order has shipped" email for one order. The server takes
+  // the recipient and items from the order itself. Returns an error message,
+  // or null when the email went out.
+  const sendShippingEmail = async (orderId: string, tracking?: { number?: string; url?: string }): Promise<string | null> => {
+    try {
+      const res = await fetch('/api/email/shipping-notification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId, trackingNumber: tracking?.number, trackingUrl: tracking?.url }),
+      });
+      if (res.ok) return null;
+      const { error } = await res.json().catch(() => ({ error: '' }));
+      return error || `the server answered ${res.status}`;
+    } catch {
+      return 'could not reach the server';
+    }
+  };
+
+  const adjustCounts = (from: string, to: string) => {
+    if (from === to) return;
+    setStatusCounts(prev => prev && {
+      ...prev,
+      [from]: Math.max(0, (prev[from] ?? 0) - 1),
+      [to]: (prev[to] ?? 0) + 1,
+    });
+  };
+
   const applyBulkStatus = async () => {
     if (selected.length === 0) return;
-    if (!window.confirm(`Set ${selected.length} order${selected.length !== 1 ? 's' : ''} to "${STATUS_LABELS[bulkStatus]}"?`)) return;
+    const count = `${selected.length} order${selected.length !== 1 ? 's' : ''}`;
+    const emailNote = bulkStatus === 'shipped'
+      ? '\n\nEach customer whose order is not already shipped will be emailed a shipping notification.'
+      : '';
+    if (!window.confirm(`Set ${count} to "${STATUS_LABELS[bulkStatus]}"?${emailNote}`)) return;
     const res = await fetch('/api/admin/orders', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids: selected, status: bulkStatus }),
-    });
-    if (!res.ok) {
-      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      const { error } = res ? await res.json().catch(() => ({ error: 'Unknown error' })) : { error: 'could not reach the server' };
       toast(`Bulk update failed: ${error}`, 'error');
       return;
     }
+    const { changed } = await res.json().catch(() => ({ changed: undefined }));
+    // Orders that really moved to the new status (falls back to what this
+    // page knew if the server didn't say).
+    const changedIds: string[] = Array.isArray(changed)
+      ? changed
+      : orders.filter(o => selected.includes(o.id) && o.status !== bulkStatus).map(o => o.id);
+
+    for (const o of orders) {
+      if (changedIds.includes(o.id)) adjustCounts(o.status, bulkStatus);
+    }
     setOrders(prev => prev.map(o => selected.includes(o.id) ? { ...o, status: bulkStatus } : o));
     setSelected([]);
+
+    if (bulkStatus === 'shipped' && changedIds.length > 0) {
+      const failures: string[] = [];
+      for (const orderId of changedIds) {
+        const tv = trackingValues[orderId];
+        const err = await sendShippingEmail(orderId, tv);
+        if (err) failures.push(`#${orderId.slice(0, 8).toUpperCase()} (${err})`);
+      }
+      const sent = changedIds.length - failures.length;
+      if (failures.length > 0) {
+        setEmailNotice(`Marked as shipped, but ${failures.length} shipping email${failures.length !== 1 ? 's' : ''} did NOT send: ${failures.join(', ')}. Please contact ${failures.length !== 1 ? 'those customers' : 'that customer'} directly.`);
+      }
+      if (sent > 0) toast(`${sent} shipping email${sent !== 1 ? 's' : ''} sent.`, 'success');
+    }
   };
 
   const patchOrder = async (orderId: string, updates: Record<string, string>) => {
@@ -119,9 +194,9 @@ export default function OrdersPage() {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: orderId, ...updates }),
-    });
-    if (!res.ok) {
-      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      const { error } = res ? await res.json().catch(() => ({ error: 'Unknown error' })) : { error: 'could not reach the server' };
       toast(`Failed to save: ${error}`, 'error');
       return false;
     }
@@ -129,39 +204,43 @@ export default function OrdersPage() {
   };
 
   const updateStatus = async (orderId: string, status: string) => {
+    const order = orders.find(o => o.id === orderId);
+    if (!order || order.status === status) return;
     const ok = await patchOrder(orderId, { status });
     if (!ok) return;
+    adjustCounts(order.status, status);
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status } : o));
 
     if (status === 'shipped') {
-      const order = orders.find(o => o.id === orderId);
-      if (order) {
-        // Use trackingValues (live typed values) if available, else fall back to order state
-        const tv = trackingValues[orderId];
-        const trackingNumber = tv?.number ?? order.tracking_number ?? null;
-        const trackingUrl = tv?.url ?? order.tracking_url ?? null;
-        fetch('/api/email/shipping-notification', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            customerName: order.customer_name,
-            customerEmail: order.customer_email,
-            items: order.items,
-            trackingNumber,
-            trackingUrl,
-          }),
-        }).catch(err => console.error('Shipping email error:', err));
+      // Use trackingValues (live typed values) if available; the server falls
+      // back to the saved tracking details otherwise.
+      const err = await sendShippingEmail(orderId, trackingValues[orderId]);
+      if (err) {
+        setEmailNotice(`Order #${orderId.slice(0, 8).toUpperCase()} is marked as shipped, but the shipping email to ${order.customer_email} did NOT send (${err}). Please contact the customer directly.`);
+      } else {
+        toast(`Shipping email sent to ${order.customer_email}.`, 'success');
       }
     }
   };
 
+  const clearUnsaved = (orderId: string) =>
+    setUnsavedNotes(prev => { const next = new Set(prev); next.delete(orderId); return next; });
+
   const saveNotes = async (orderId: string, notes: string) => {
+    const order = orders.find(o => o.id === orderId);
+    // Nothing changed (e.g. the box was only clicked into) — don't write.
+    if (order && (order.notes || '') === notes) { clearUnsaved(orderId); return; }
     const ok = await patchOrder(orderId, { notes });
     if (!ok) return;
-    setUnsavedNotes(prev => { const next = new Set(prev); next.delete(orderId); return next; });
+    // Keep the loaded order in step, otherwise collapsing and reopening it
+    // shows the old text again.
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, notes } : o));
+    clearUnsaved(orderId);
   };
 
   const saveTracking = async (orderId: string, tracking_number: string, tracking_url: string) => {
+    const order = orders.find(o => o.id === orderId);
+    if (order && (order.tracking_number || '') === tracking_number && (order.tracking_url || '') === tracking_url) return;
     const ok = await patchOrder(orderId, { tracking_number, tracking_url });
     if (!ok) return;
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, tracking_number, tracking_url } : o));
@@ -187,11 +266,12 @@ export default function OrdersPage() {
         {/* Stats */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem', marginBottom: '2.5rem' }}>
           {[
-            { label: 'Total Orders', value: orders.length },
-            { label: 'New Orders', value: orders.filter(o => o.status === 'paid').length },
-            { label: 'Shipped', value: orders.filter(o => o.status === 'shipped').length },
-            { label: 'Delivered', value: orders.filter(o => o.status === 'delivered').length },
-            { label: 'Cancelled', value: orders.filter(o => o.status === 'cancelled').length },
+            // Whole-shop counts from the server; the page only holds 25 orders.
+            { label: 'Total Orders', value: statusCounts ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : total },
+            { label: 'New Orders', value: statusCounts?.paid ?? orders.filter(o => o.status === 'paid').length },
+            { label: 'Shipped', value: statusCounts?.shipped ?? orders.filter(o => o.status === 'shipped').length },
+            { label: 'Delivered', value: statusCounts?.delivered ?? orders.filter(o => o.status === 'delivered').length },
+            { label: 'Cancelled', value: statusCounts?.cancelled ?? orders.filter(o => o.status === 'cancelled').length },
           ].map(({ label, value }) => (
             <div key={label} style={{ backgroundColor: '#FFFFFF', padding: '1.2rem 1.5rem', border: '1px solid #E8DDD3' }}>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.68rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#9A8F87', marginBottom: '0.4rem' }}>{label}</p>
@@ -289,10 +369,29 @@ export default function OrdersPage() {
           </div>
         )}
 
+        {emailNotice && (
+          <div style={{ backgroundColor: '#FFF8F7', border: '1px solid #F5C6C2', padding: '1rem 1.5rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
+            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', lineHeight: 1.6 }}>{emailNotice}</p>
+            <button onClick={() => setEmailNotice('')} style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Orders list */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {loading ? (
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading orders...</p>
+          ) : loadError ? (
+            <div style={{ backgroundColor: '#FFF8F7', border: '1px solid #F5C6C2', padding: '2rem', textAlign: 'center' }}>
+              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#C0392B', marginBottom: '1rem' }}>{loadError}</p>
+              <button onClick={() => fetchOrders(page, activeSearch, filterStatus)} style={{
+                padding: '0.5rem 1.2rem', backgroundColor: '#2C2C2C', color: '#FAF7F4', border: 'none',
+                fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', cursor: 'pointer',
+              }}>
+                Try again
+              </button>
+            </div>
           ) : filtered.length === 0 ? (
             <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3', padding: '4rem', textAlign: 'center' }}>
               <p style={{ fontFamily: "'Playfair Display', serif", fontSize: '1.2rem', color: '#2C2C2C', marginBottom: '0.5rem' }}>No orders yet</p>
@@ -358,7 +457,7 @@ export default function OrdersPage() {
                     </div>
                     {order.items?.map((item, i) => (
                       <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid #F5F5F5' }}>
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{item.name} — Size {item.size} × {item.quantity}</span>
+                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{item.name} — {item.colour ? `${item.colour}, ` : ''}Size {item.size} × {item.quantity}</span>
                         <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87' }}>
                           {typeof item.price === 'number' ? formatAdminPrice(item.price) : item.price}
                         </span>
@@ -373,21 +472,48 @@ export default function OrdersPage() {
                         <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Shipping</span>
                         <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>{order.shipping_cost === 0 ? 'Free' : formatAdminPrice(order.shipping_cost)}</span>
                       </div>
+                      {Number(order.discount_usd) > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Discount{order.discount_code ? ` (${order.discount_code})` : ''}</span>
+                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>−{formatAdminPrice(Number(order.discount_usd))}</span>
+                        </div>
+                      )}
+                      {Number(order.tax_usd) > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>Tax</span>
+                          <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#2C2C2C' }}>{formatAdminPrice(Number(order.tax_usd))}</span>
+                        </div>
+                      )}
                       <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #E8DDD3', paddingTop: '0.3rem' }}>
                         <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 500, color: '#2C2C2C' }}>Total</span>
                         <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 500, color: '#2C2C2C' }}>{formatAdminPrice(order.total)}</span>
                       </div>
                     </div>
+
+                    <p style={{ ...detailLabel, marginTop: '1.5rem' }}>Payment</p>
+                    {(() => {
+                      const provider = order.payment_provider || order.payment_method;
+                      const reference = order.payment_id || order.payment_intent_id;
+                      return (
+                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', fontWeight: 300, color: '#2C2C2C', lineHeight: 1.8, wordBreak: 'break-all' }}>
+                          Paid with: <span style={{ textTransform: 'capitalize' }}>{provider || 'not recorded'}</span><br />
+                          Reference: {reference || 'not recorded'}
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   <div>
                     <p style={detailLabel}>Shipping Address</p>
                     <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', fontWeight: 300, color: '#2C2C2C', lineHeight: 1.8 }}>
                       {order.shipping_address?.address}<br />
+                      {order.shipping_address?.apartment?.trim() && (<>{order.shipping_address.apartment}<br /></>)}
                       {order.shipping_address?.city}, {order.shipping_address?.postcode}<br />
                       {order.shipping_address?.country}
                     </p>
-                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#9A8F87', marginTop: '0.5rem' }}>{order.customer_phone}</p>
+                    <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#9A8F87', marginTop: '0.5rem' }}>
+                      Phone: {order.customer_phone?.trim() || 'not provided'}
+                    </p>
 
                     {/* Tracking */}
                     <p style={{ ...detailLabel, marginTop: '1.5rem' }}>Tracking</p>

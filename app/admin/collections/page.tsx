@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { getSession } from '../../../lib/supabase-admin';
 import { supabase } from '../../../lib/supabase';
 import { formatAdminPrice } from '../../../lib/adminCurrency';
+import { toast } from '../../../components/Toast';
 
 type Product = { id: number; name: string; price: number; product_images: { url: string }[] };
 
@@ -135,6 +136,9 @@ export default function CollectionsAdminPage() {
     });
     if (res.ok) {
       setCollections(prev => prev.map(x => x.id === c.id ? { ...x, active: !c.active } : x));
+    } else {
+      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
+      toast(`Could not update the collection: ${error}`, 'error');
     }
   };
 
@@ -148,6 +152,9 @@ export default function CollectionsAdminPage() {
     if (res.ok) {
       setCollections(prev => prev.filter(c => c.id !== id));
       if (expanded === id) setExpanded(null);
+    } else {
+      const { error } = await res.json().catch(() => ({ error: 'Unknown error' }));
+      toast(`Could not delete the collection: ${error}`, 'error');
     }
   };
 

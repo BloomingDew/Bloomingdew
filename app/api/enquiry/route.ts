@@ -2,12 +2,34 @@ import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit } from '../../../lib/rate-limit';
 import { sendCustomRequestEmails } from '../../../lib/email';
-import { issueFormToken, verifyFormToken } from '../../../lib/form-token';
+import { issueFormToken, checkFormToken } from '../../../lib/form-token';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
+
+const ENQUIRY_TYPES = ['contact', 'custom', 'made-to-order', 'newsletter'];
+
+// Only the fields the custom and made-to-order forms collect. Anything else,
+// anything nested, and anything long is dropped: this value is stored as JSON
+// and shown in the admin and in the studio notification email.
+const MEASUREMENT_KEYS = ['bust', 'waist', 'hips', 'height', 'shoulder', 'inseam'] as const;
+const MEASUREMENT_MAX_LENGTH = 20;
+
+function cleanMeasurements(input: unknown): Record<string, string> | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const source = input as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const key of MEASUREMENT_KEYS) {
+    const raw = source[key];
+    const value = typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : raw;
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim().slice(0, MEASUREMENT_MAX_LENGTH);
+    if (trimmed) out[key] = trimmed;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 // The page fetches a token on mount; POST requires it back, signed and aged.
 export async function GET() {
@@ -29,13 +51,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
   }
 
-  // Bot gate. Failures return success anyway: a bot that sees 200 keeps its
-  // working payload and never adapts, and a real (vanishingly rare) false
-  // positive is indistinguishable from a dropped email either way.
+  // Bot gate.
+  //
+  // The honeypot is only ever filled by a script, so it gets a silent success:
+  // a bot that sees 200 keeps its payload and never adapts.
+  //
+  // A bad token is different. Real visitors hit it (a tab left open past the
+  // token's lifetime, a token request that failed, a very fast submit), and a
+  // fake "sent" would throw their message away without telling them. So say
+  // what happened and that trying again will work.
   const honeypotTripped = typeof body.website === 'string' && body.website.trim() !== '';
-  if (honeypotTripped || !verifyFormToken(body.formToken)) {
-    console.warn('[enquiry] dropped bot submission:', honeypotTripped ? 'honeypot' : 'bad-token');
+  if (honeypotTripped) {
+    console.warn('[enquiry] dropped bot submission: honeypot');
     return NextResponse.json({ success: true });
+  }
+  const tokenStatus = checkFormToken(body.formToken);
+  if (tokenStatus !== 'ok') {
+    console.warn('[enquiry] rejected submission:', tokenStatus);
+    const error = tokenStatus === 'too-young'
+      ? 'That was a little quick. Please wait a few seconds and press send again.'
+      : 'This form has timed out. Please refresh the page and send it again. Nothing has been sent yet.';
+    return NextResponse.json({ error, retry: true, reason: tokenStatus }, { status: 400 });
   }
 
   const str = (v: unknown, max: number) =>
@@ -54,7 +90,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const type = str(body.type, 50) || 'contact';
+  const requestedType = str(body.type, 50) || 'contact';
+  const type = ENQUIRY_TYPES.includes(requestedType) ? requestedType : 'contact';
+  const measurements = cleanMeasurements(body.measurements);
 
   const { error } = await supabase.from('enquiries').insert({
     type,
@@ -66,7 +104,7 @@ export async function POST(req: NextRequest) {
     message,
     occasion: str(body.occasion, 200),
     budget: str(body.budget, 100),
-    measurements: body.measurements ?? null,
+    measurements,
     status: 'unread',
   });
 
@@ -88,7 +126,7 @@ export async function POST(req: NextRequest) {
         occasion: str(body.occasion, 200),
         budget: str(body.budget, 100),
         message,
-        measurements: (body.measurements as Record<string, string>) ?? null,
+        measurements,
       });
     } catch (err) {
       console.error('[enquiry] custom request email failed:', err);

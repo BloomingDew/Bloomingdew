@@ -15,8 +15,29 @@ type Product = {
   available: boolean;
   made_to_order: boolean;
   stock_quantity: number | null;
-  categories: { name: string }[] | null;
-  product_images: { url: string }[];
+  has_colours: boolean | null;
+  // Many-to-one: Supabase returns a single object here, not an array.
+  categories: { name: string } | { name: string }[] | null;
+  product_images: { url: string; position?: number | null }[];
+  product_size_inventory: { quantity: number | null; colour_id: string | null }[] | null;
+  product_colours: { id: string }[] | null;
+};
+
+const categoryName = (p: Product): string | null => {
+  const c = Array.isArray(p.categories) ? p.categories[0] : p.categories;
+  return c?.name || null;
+};
+
+// Real stock for a ready-to-wear product: the sum of its size rows, using the
+// per-colour rows when colour variants are on (same rule as the editor) and
+// the plain rows otherwise. Falls back to the stored total, then to 0.
+const stockOf = (p: Product): number => {
+  const rows = p.product_size_inventory;
+  if (!rows) return p.stock_quantity ?? 0;
+  const usesColours = !!p.has_colours && (p.product_colours?.length ?? 0) > 0;
+  return rows
+    .filter(r => usesColours ? r.colour_id !== null : r.colour_id === null)
+    .reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
 };
 
 export default function ProductsAdminPage() {
@@ -26,6 +47,7 @@ export default function ProductsAdminPage() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'hidden'>('all');
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     getSession().then((session) => {
@@ -35,11 +57,29 @@ export default function ProductsAdminPage() {
   }, []);
 
   const fetchProducts = async () => {
-    const { data } = await supabase
-      .from('products')
-      .select('id, name, price, available, made_to_order, stock_quantity, categories(name), product_images(url)')
-      .order('created_at', { ascending: false });
-    setProducts(data || []);
+    // Page through with .range(): a plain select stops at 1000 rows.
+    const all: Product[] = [];
+    const PAGE = 500;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('products')
+        .select('id, name, price, available, made_to_order, stock_quantity, has_colours, categories(name), product_images(url, position), product_size_inventory(quantity, colour_id), product_colours(id)')
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, from + PAGE - 1);
+      if (error) {
+        setLoadError(`Could not load products: ${error.message}`);
+        break;
+      }
+      const rows = (data || []) as unknown as Product[];
+      for (const p of rows) {
+        // Show the main photo (lowest position) as the thumbnail.
+        p.product_images = [...(p.product_images || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      }
+      all.push(...rows);
+      if (rows.length < PAGE) break;
+    }
+    setProducts(all);
     setLoading(false);
   };
 
@@ -95,6 +135,8 @@ export default function ProductsAdminPage() {
       toast(`Failed to delete: ${error}`, 'error');
       return;
     }
+    const { warning } = await res.json().catch(() => ({ warning: undefined }));
+    if (warning) toast(warning, 'error');
     setProducts(prev => prev.filter(p => !selected.includes(p.id)));
     setSelected([]);
   };
@@ -168,6 +210,10 @@ export default function ProductsAdminPage() {
           </div>
         )}
 
+        {loadError && (
+          <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B', marginBottom: '1rem' }}>{loadError}</p>
+        )}
+
         {/* Products table */}
         <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E8DDD3' }}>
           {loading ? (
@@ -209,7 +255,7 @@ export default function ProductsAdminPage() {
                       <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 400, color: '#2C2C2C' }}>{product.name}</p>
                     </td>
                     <td style={{ padding: '1rem 1.2rem' }}>
-                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#9A8F87' }}>{product.categories?.[0]?.name || '—'}</p>
+                      <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.82rem', color: '#9A8F87' }}>{categoryName(product) || '—'}</p>
                     </td>
                     <td style={{ padding: '1rem 1.2rem' }}>
                       <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', color: '#2C2C2C' }}>{formatAdminPrice(product.price)}</p>
@@ -217,16 +263,17 @@ export default function ProductsAdminPage() {
                     <td style={{ padding: '1rem 1.2rem' }}>
                       {product.made_to_order ? (
                         <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>MTO</span>
-                      ) : product.stock_quantity === null ? (
-                        <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.78rem', color: '#9A8F87' }}>—</span>
-                      ) : (
-                        <span style={{
-                          fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500,
-                          color: product.stock_quantity === 0 ? '#C0392B' : product.stock_quantity <= 3 ? '#E65100' : '#2E7D32',
-                        }}>
-                          {product.stock_quantity === 0 ? 'Sold Out' : product.stock_quantity}
-                        </span>
-                      )}
+                      ) : (() => {
+                        const stock = stockOf(product);
+                        return (
+                          <span style={{
+                            fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 500,
+                            color: stock === 0 ? '#C0392B' : stock <= 3 ? '#E65100' : '#2E7D32',
+                          }}>
+                            {stock === 0 ? 'Sold Out' : stock}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td style={{ padding: '1rem 1.2rem' }}>
                       <button onClick={() => toggleAvailable(product.id, product.available)} style={{

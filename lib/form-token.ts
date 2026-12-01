@@ -23,16 +23,27 @@ export function issueFormToken(): string {
   return `${ts}.${sig}`;
 }
 
-export function verifyFormToken(token: unknown): boolean {
-  if (typeof token !== 'string') return false;
+export type FormTokenStatus = 'ok' | 'missing' | 'invalid' | 'too-young' | 'expired';
+
+// Why a token failed, so the endpoint can tell a real visitor what to do
+// (wait a moment, or refresh the page) instead of silently dropping them.
+export function checkFormToken(token: unknown): FormTokenStatus {
+  if (typeof token !== 'string' || !token) return 'missing';
   const [ts, sig] = token.split('.');
-  if (!ts || !sig) return false;
+  if (!ts || !sig) return 'invalid';
   const expected = createHmac('sha256', secret()).update(ts).digest('hex').slice(0, 32);
   try {
-    if (!timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
+    if (!timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return 'invalid';
   } catch {
-    return false;
+    return 'invalid';
   }
   const age = Date.now() - parseInt(ts, 36);
-  return age >= MIN_AGE_MS && age <= MAX_AGE_MS;
+  if (!Number.isFinite(age)) return 'invalid';
+  if (age < MIN_AGE_MS) return 'too-young';
+  if (age > MAX_AGE_MS) return 'expired';
+  return 'ok';
+}
+
+export function verifyFormToken(token: unknown): boolean {
+  return checkFormToken(token) === 'ok';
 }

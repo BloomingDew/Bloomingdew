@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSession, supabaseAuth } from '../../../lib/supabase-admin';
+import { toast } from '../../../components/Toast';
 
 type Enquiry = {
   id: string;
@@ -20,12 +21,27 @@ type Enquiry = {
   created_at: string;
 };
 
+type EnquiryFilter = 'all' | 'contact' | 'custom' | 'made-to-order' | 'newsletter';
+
+// How each enquiry type is named and coloured. The unit is what the form that
+// creates it asks for: the custom form collects centimetres, the made-to-order
+// form collects inches.
+const TYPE_INFO: Record<string, { label: string; filterLabel: string; bg: string; color: string; unit?: string }> = {
+  contact: { label: 'Contact', filterLabel: 'Contact', bg: '#F3E5F5', color: '#6A1B9A' },
+  custom: { label: 'Custom Order', filterLabel: 'Custom Orders', bg: '#E3F2FD', color: '#1565C0', unit: 'cm' },
+  'made-to-order': { label: 'Made to Order', filterLabel: 'Made to Order', bg: '#E0F2F1', color: '#00695C', unit: 'in' },
+  newsletter: { label: 'Newsletter', filterLabel: 'Newsletter', bg: '#F5F5F5', color: '#757575' },
+};
+const typeInfo = (type: string) => TYPE_INFO[type] || TYPE_INFO.contact;
+const FILTERS: EnquiryFilter[] = ['all', 'contact', 'custom', 'made-to-order', 'newsletter'];
+
 export default function EnquiriesPage() {
   const router = useRouter();
   const [enquiries, setEnquiries] = useState<Enquiry[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'contact' | 'custom'>('all');
+  const [filter, setFilter] = useState<EnquiryFilter>('all');
+  const [loadError, setLoadError] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
@@ -61,8 +77,14 @@ export default function EnquiriesPage() {
       setReplyError(error || 'Failed to send.');
       return;
     }
+    const { warning } = await res.json().catch(() => ({ warning: undefined }));
     setReplyingTo(null);
     setReplySent(enquiryId);
+    if (warning) {
+      // The email went out but the status didn't save — don't show "replied".
+      toast(warning, 'error');
+      return;
+    }
     setEnquiries(prev => prev.map(e => e.id === enquiryId ? { ...e, status: 'replied' } : e));
   };
 
@@ -72,49 +94,65 @@ export default function EnquiriesPage() {
   }, []);
 
   const fetchEnquiries = async () => {
-    const { data } = await supabaseAuth.from('enquiries').select('*').order('created_at', { ascending: false });
-    setEnquiries(data || []);
+    // Page through with .range(): a plain select stops at 1000 rows.
+    const all: Enquiry[] = [];
+    const PAGE = 1000;
+    let failed = '';
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabaseAuth.from('enquiries').select('*')
+        .order('created_at', { ascending: false }).order('id').range(from, from + PAGE - 1);
+      if (error) { failed = error.message; break; }
+      all.push(...((data || []) as Enquiry[]));
+      if (!data || data.length < PAGE) break;
+    }
+    setEnquiries(all);
+    setLoadError(failed ? `Could not load enquiries: ${failed}` : '');
     setLoading(false);
   };
 
-  const markRead = async (id: string) => {
-    await supabaseAuth.from('enquiries').update({ status: 'read' }).eq('id', id);
-    setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status: 'read' } : e));
+  // Every status button goes through here. The list only changes once the
+  // database confirms a row was updated — an RLS refusal comes back as "no
+  // rows" rather than an error, so check both.
+  const setStatus = async (id: string, status: string): Promise<boolean> => {
+    let failed = '';
+    try {
+      const { data, error } = await supabaseAuth.from('enquiries').update({ status }).eq('id', id).select('id');
+      if (error) failed = error.message;
+      else if (!data || data.length === 0) failed = 'the change was not accepted (you may have been signed out)';
+    } catch {
+      failed = 'could not reach the server';
+    }
+    if (failed) {
+      toast(`Could not mark as ${status}: ${failed}`, 'error');
+      return false;
+    }
+    setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status } : e));
+    return true;
   };
 
-  const markUnread = async (id: string) => {
-    await supabaseAuth.from('enquiries').update({ status: 'unread' }).eq('id', id);
-    setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status: 'unread' } : e));
-  };
-
-  const markReplied = async (id: string) => {
-    await supabaseAuth.from('enquiries').update({ status: 'replied' }).eq('id', id);
-    setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status: 'replied' } : e));
-  };
-
-  const markAccepted = async (id: string) => {
-    await supabaseAuth.from('enquiries').update({ status: 'accepted' }).eq('id', id);
-    setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status: 'accepted' } : e));
-  };
+  const markRead = (id: string) => setStatus(id, 'read');
+  const markUnread = (id: string) => setStatus(id, 'unread');
+  const markReplied = (id: string) => setStatus(id, 'replied');
+  const markAccepted = (id: string) => setStatus(id, 'accepted');
 
   const archiveEnquiry = async (id: string) => {
-    await supabaseAuth.from('enquiries').update({ status: 'archived' }).eq('id', id);
-    setEnquiries(prev => prev.map(e => e.id === id ? { ...e, status: 'archived' } : e));
-    setExpanded(null);
+    if (await setStatus(id, 'archived')) setExpanded(null);
   };
 
   const searchLower = search.toLowerCase();
   const filtered = enquiries.filter(e => {
     if (!showArchived && e.status === 'archived') return false;
-    if (filter !== 'all' && e.type !== filter) return false;
+    if (filter !== 'all' && (TYPE_INFO[e.type] ? e.type : 'contact') !== filter) return false;
     if (search) {
       const fullName = `${e.first_name} ${e.last_name}`.toLowerCase();
-      if (!fullName.includes(searchLower) && !e.email.toLowerCase().includes(searchLower)) return false;
+      if (!fullName.includes(searchLower) && !(e.email || '').toLowerCase().includes(searchLower)) return false;
     }
     return true;
   });
 
-  const unread = enquiries.filter(e => e.status === 'unread').length;
+  // Newsletter sign-ups need no reply, so they don't count as unread messages.
+  const unread = enquiries.filter(e => e.status === 'unread' && e.type !== 'newsletter').length;
+  const subscribers = enquiries.filter(e => e.type === 'newsletter').length;
   const accepted = enquiries.filter(e => e.status === 'accepted').length;
 
   return (
@@ -138,7 +176,7 @@ export default function EnquiriesPage() {
             </div>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            {(['all', 'contact', 'custom'] as const).map(f => (
+            {FILTERS.map(f => (
               <button key={f} onClick={() => setFilter(f)} style={{
                 padding: '0.4rem 1rem', border: '1px solid', cursor: 'pointer',
                 fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'capitalize',
@@ -146,7 +184,7 @@ export default function EnquiriesPage() {
                 backgroundColor: filter === f ? '#2C2C2C' : '#FFFFFF',
                 color: filter === f ? '#FAF7F4' : '#2C2C2C',
               }}>
-                {f === 'all' ? 'All' : f === 'contact' ? 'Contact' : 'Custom Orders'}
+                {f === 'all' ? 'All' : f === 'newsletter' ? `Newsletter (${subscribers})` : TYPE_INFO[f].filterLabel}
               </button>
             ))}
             <button onClick={() => setShowArchived(v => !v)} style={{
@@ -177,6 +215,9 @@ export default function EnquiriesPage() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {loadError && (
+            <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#C0392B' }}>{loadError}</p>
+          )}
           {loading ? (
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#9A8F87', textAlign: 'center', padding: '4rem' }}>Loading...</p>
           ) : filtered.length === 0 ? (
@@ -203,10 +244,10 @@ export default function EnquiriesPage() {
                       <span style={{
                         padding: '0.15rem 0.5rem', fontSize: '0.62rem', letterSpacing: '0.1em', textTransform: 'uppercase',
                         fontFamily: "'Jost', sans-serif", flexShrink: 0,
-                        backgroundColor: enquiry.type === 'custom' ? '#E3F2FD' : '#F3E5F5',
-                        color: enquiry.type === 'custom' ? '#1565C0' : '#6A1B9A',
+                        backgroundColor: typeInfo(enquiry.type).bg,
+                        color: typeInfo(enquiry.type).color,
                       }}>
-                        {enquiry.type === 'custom' ? 'Custom Order' : 'Contact'}
+                        {typeInfo(enquiry.type).label}
                       </span>
                     </div>
                     <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', color: '#9A8F87' }}>{enquiry.email}</p>
@@ -234,28 +275,42 @@ export default function EnquiriesPage() {
               {/* Expanded */}
               {expanded === enquiry.id && (
                 <div style={{ borderTop: '1px solid #E8DDD3', padding: '1.5rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: enquiry.type === 'custom' ? '1fr 1fr' : '1fr', gap: '2rem' }}>
+                  {(() => {
+                    // Shown for any enquiry that carries measurements (custom
+                    // and made-to-order), with the unit its form collects.
+                    const unit = typeInfo(enquiry.type).unit;
+                    const measurements = enquiry.measurements && typeof enquiry.measurements === 'object'
+                      ? Object.entries(enquiry.measurements).filter(([, v]) => typeof v === 'string' || typeof v === 'number').filter(([, v]) => String(v).trim())
+                      : [];
+                    const showMeasurements = !!unit && measurements.length > 0;
+                    return (
+                  <div style={{ display: 'grid', gridTemplateColumns: showMeasurements ? '1fr 1fr' : '1fr', gap: '2rem' }}>
                     <div>
                       {enquiry.subject && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>Subject: {enquiry.subject}</p>}
-                      {enquiry.occasion && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>Occasion: {enquiry.occasion}</p>}
+                      {enquiry.occasion && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '0.5rem' }}>{enquiry.type === 'made-to-order' ? 'Size' : 'Occasion'}: {enquiry.occasion}</p>}
                       {enquiry.budget && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginBottom: '0.75rem' }}>Budget: {enquiry.budget}</p>}
+                      {enquiry.phone && <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', color: '#9A8F87', marginBottom: '0.75rem' }}>Phone: {enquiry.phone}</p>}
                       <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.88rem', fontWeight: 300, color: '#2C2C2C', lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>{enquiry.message}</p>
                     </div>
 
-                    {enquiry.type === 'custom' && enquiry.measurements && (
+                    {showMeasurements && (
                       <div>
-                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>Measurements</p>
+                        <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#C9A882', marginBottom: '1rem' }}>
+                          Measurements ({unit === 'in' ? 'inches' : 'cm'})
+                        </p>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                          {Object.entries(enquiry.measurements).filter(([, v]) => v).map(([key, value]) => (
+                          {measurements.map(([key, value]) => (
                             <div key={key} style={{ padding: '0.5rem', backgroundColor: '#F5F5F5' }}>
                               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.65rem', textTransform: 'capitalize', color: '#9A8F87', marginBottom: '0.2rem' }}>{key}</p>
-                              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{value} cm</p>
+                              <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.85rem', color: '#2C2C2C' }}>{String(value)} {unit}</p>
                             </div>
                           ))}
                         </div>
                       </div>
                     )}
                   </div>
+                    );
+                  })()}
 
                   {/* In-admin reply */}
                   {replyingTo === enquiry.id ? (
