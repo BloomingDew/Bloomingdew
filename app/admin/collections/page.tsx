@@ -2,8 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { getSession } from '../../../lib/supabase-admin';
-import { supabase } from '../../../lib/supabase';
+import { getSession, supabaseAuth } from '../../../lib/supabase-admin';
 import { toast } from '../../../components/Toast';
 import { PageHeader, EmptyState, Notice, SkeletonRows } from '../../../components/admin/ui';
 import { OrderedProducts, ProductPickGrid } from '../../../components/admin/ProductPicker';
@@ -64,7 +63,7 @@ export default function CollectionsAdminPage() {
   const fetchData = useCallback(async () => {
     const [colRes, prodRes] = await Promise.all([
       fetch('/api/admin/collections').then(r => r.json()).catch(() => ({ collections: [] })),
-      supabase.from('products').select('id, name, price, product_images(url)').eq('available', true).order('name'),
+      supabaseAuth.from('products').select('id, name, price, product_images(url)').eq('available', true).order('name'),
     ]);
     setCollections(colRes.collections || []);
     setProducts((prodRes.data as Product[]) || []);

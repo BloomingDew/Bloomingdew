@@ -4,7 +4,6 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession, supabaseAuth } from '../../../../lib/supabase-admin';
-import { supabase } from '../../../../lib/supabase';
 import { uploadSizedImage, removeImageByUrl } from '../../../../lib/uploadSizedImage';
 import { toast } from '../../../../components/Toast';
 import { STOCKED_SIZES } from '../../../../lib/sizes';
@@ -55,7 +54,7 @@ export default function NewProductPage() {
 
   useEffect(() => {
     getSession().then(s => { if (!s) router.push('/admin/login'); });
-    supabase.from('categories').select('id, name').then(({ data }) => setCategories(data || []));
+    supabaseAuth.from('categories').select('id, name').then(({ data }) => setCategories(data || []));
   }, [router]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
