@@ -38,6 +38,7 @@ export const PRIVATE_PATHS = [
 // can't reintroduce the bug.
 // ---------------------------------------------------------------------------
 
+import { isSizedUrl, sizedVariantUrl } from './sized-images';
 import type { Metadata } from 'next';
 
 const OG_IMAGE = {
@@ -94,6 +95,8 @@ export const NOINDEX: Metadata['robots'] = {
  * wide, typically well under 200 KB. Non-Supabase URLs pass through untouched.
  */
 export function ogImageUrl(src: string): string {
+  // Ready-made sizes: use the 1200px file directly, no transformer involved.
+  if (isSizedUrl(src)) return sizedVariantUrl(src, 1200);
   if (!src.includes('/storage/v1/object/public/')) return src;
   const base = src.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/');
   return `${base}?width=1200&quality=80&resize=contain`;

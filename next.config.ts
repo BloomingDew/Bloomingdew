@@ -33,6 +33,12 @@ const nextConfig: NextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
       },
+      // Private pages must never be indexed. A header (not robots.txt) so
+      // crawlers that do fetch them are told explicitly.
+      ...['/admin/:path*', '/checkout', '/order-confirmation', '/account/:path*', '/api/:path*'].map(source => ({
+        source,
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      })),
     ];
   },
 };

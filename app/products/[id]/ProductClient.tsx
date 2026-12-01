@@ -174,6 +174,7 @@ export default function ProductClient({ product }: { product: Product }) {
       size: selectedSize,
       quantity: 1,
       madeToOrder: product.made_to_order,
+      image: displayedImages[0]?.url ?? product.images[0]?.url,
       colourId: stockColourId,
       colourName: stockColourId
         ? product.colours.find(c => c.id === stockColourId)?.name ?? null

@@ -2,6 +2,7 @@
 
 import { useCart } from '../context/CartContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { BASE_CURRENCY, formatMoney, subtotalLocal } from '../lib/currency';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect, useRef } from 'react';
@@ -43,7 +44,14 @@ function CountdownTimer({ expiresAt }: { expiresAt: Date | string }) {
 
 export default function CartDrawer() {
   const { items, isOpen, closeCart, removeItem, updateQuantity, totalPriceUsd, totalItems } = useCart();
-  const { format } = useCurrency();
+  const { format, currency, rates } = useCurrency();
+  // In a non-USD currency each line is rounded on its own, so the subtotal
+  // must be the sum of those rounded lines or it will not match what the
+  // shopper can add up on screen.
+  const rate = rates[currency];
+  const subtotalShown = currency === BASE_CURRENCY || rate === undefined
+    ? format(totalPriceUsd)
+    : formatMoney(subtotalLocal(items, rate, currency), currency);
   const router = useRouter();
   const [stockErrors, setStockErrors] = useState<Record<string, string>>({});
   const panelRef = useRef<HTMLDivElement>(null);
@@ -129,10 +137,7 @@ export default function CartDrawer() {
             <ul style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', listStyle: 'none' }}>
               {items.map((item) => {
                 const key = `${item.id}-${item.colourId ?? 'x'}-${item.size}`;
-                // The cart line is gaining an optional `image` field (owned by
-                // the cart context). Read it defensively: the photo appears as
-                // soon as lines carry one, and a plain tile shows until then.
-                const image = (item as typeof item & { image?: string }).image;
+                const image = item.image;
                 return (
                   <li key={key} style={{
                     display: 'flex', gap: '1rem', paddingBottom: '1.5rem',
@@ -229,7 +234,7 @@ export default function CartDrawer() {
                 Subtotal
               </span>
               <span style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.95rem', fontWeight: 400, color: '#2C2C2C', fontVariantNumeric: 'tabular-nums' }}>
-                {format(totalPriceUsd)}
+                {subtotalShown}
               </span>
             </div>
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: '0.75rem', fontWeight: 300, color: '#9A8F87', marginBottom: '1rem', textAlign: 'center' }}>
