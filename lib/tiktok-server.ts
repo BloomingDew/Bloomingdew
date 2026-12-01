@@ -12,7 +12,7 @@
 // where the token hasn't been configured.
 
 import { createHash } from 'crypto';
-import { TIKTOK_PIXEL_ID } from './tiktok';
+import { TIKTOK_PIXEL_ID, CONSENT_COOKIE } from './tiktok';
 
 const ENDPOINT = 'https://business-api.tiktok.com/open_api/v1.3/event/track/';
 
@@ -58,6 +58,13 @@ export type TikTokServerEvent = {
   ttp?: string;
   /** TikTok click id, present when the visitor arrived from an ad. */
   ttclid?: string;
+  /**
+   * Whether this visitor accepted marketing tracking in the consent banner
+   * (read from their cookie by tiktokRequestContext). Without it nothing is
+   * sent: the server-side event carries the same personal data as the pixel,
+   * so it follows the same choice.
+   */
+  consent?: boolean;
 };
 
 /**
@@ -68,6 +75,9 @@ export type TikTokServerEvent = {
 export async function sendTikTokEvent(event: TikTokServerEvent): Promise<void> {
   const token = process.env.TIKTOK_ACCESS_TOKEN;
   if (!token) return;
+  // No recorded consent, no event. This also covers callers with no browser
+  // request to read a choice from.
+  if (event.consent !== true) return;
 
   try {
     const user: Record<string, string> = {};
@@ -130,5 +140,6 @@ export function tiktokRequestContext(req: Request) {
     userAgent: req.headers.get('user-agent') || undefined,
     ttp: read('_ttp'),
     ttclid: read('ttclid'),
+    consent: read(CONSENT_COOKIE) === 'granted',
   };
 }
