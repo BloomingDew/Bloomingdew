@@ -20,6 +20,8 @@ type UserContextType = {
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   updateProfile: (data: Partial<Profile>) => Promise<{ error: string | null }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ error: string | null }>;
+  deleteAccount: (password: string, confirmEmail: string) => Promise<{ error: string | null }>;
 };
 
 const UserContext = createContext<UserContextType | null>(null);
@@ -63,7 +65,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const fetchProfile = async (userId: string) => {
-    const { data } = await supabase.from('profiles').select('first_name, last_name, phone, birthday').eq('id', userId).single();
+    const { data } = await supabase.from('profiles').select('first_name, last_name, phone, birthday').eq('id', userId).maybeSingle();
     setProfile(data ?? null);
   };
 
@@ -71,7 +73,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     const { data, error } = await supabase.auth.signUp({ email, password });
     if (error) return { error: error.message };
     if (data.user) {
-      await supabase.from('profiles').insert({ id: data.user.id, first_name: firstName, last_name: lastName });
+      await supabase.from('profiles').upsert({ id: data.user.id, first_name: firstName, last_name: lastName }, { onConflict: 'id' });
     }
     if (!data.session) {
       // Not a failure — the account was created and needs email confirmation.
@@ -91,13 +93,54 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const updateProfile = async (data: Partial<Profile>) => {
     if (!user) return { error: 'Not logged in' };
-    const { error } = await supabase.from('profiles').update(data).eq('id', user.id);
-    if (!error) setProfile(prev => ({ ...prev!, ...data }));
+    // Upsert, not update: accounts created before profiles were written at
+    // sign-up have no row, and an update against nothing reports success while
+    // saving nothing.
+    const { error } = await supabase.from('profiles').upsert({ id: user.id, ...data }, { onConflict: 'id' });
+    if (!error) setProfile(prev => ({ ...(prev ?? {}), ...data } as Profile));
     return { error: error?.message ?? null };
   };
 
+  // The current password is proven by signing in with it again: Supabase will
+  // otherwise change the password for anyone holding an open session.
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    if (!user?.email) return { error: 'Please sign in again to change your password.' };
+    const { error: authError } = await supabase.auth.signInWithPassword({ email: user.email, password: currentPassword });
+    if (authError) {
+      const wrong = /invalid login credentials/i.test(authError.message);
+      return { error: wrong ? 'Your current password is not correct.' : authError.message };
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    return { error: error?.message ?? null };
+  };
+
+  // The server works out whose account this is from the access token alone
+  // (the session is in localStorage, so it has no cookie to read), and checks
+  // the password itself. On success only this browser's session is cleared:
+  // the account no longer exists, so there is nothing left to sign out of.
+  const deleteAccount = async (password: string, confirmEmail: string) => {
+    const { data: { session: current } } = await supabase.auth.getSession();
+    if (!current?.access_token) return { error: 'Please sign in again to delete your account.' };
+    let res: Response;
+    try {
+      res = await fetch('/api/account/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${current.access_token}` },
+        body: JSON.stringify({ password, confirmEmail }),
+      });
+    } catch {
+      return { error: 'We could not reach the shop. Check your connection and try again.' };
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      return { error: (body && typeof body.error === 'string' && body.error) || 'We could not delete your account. Please try again.' };
+    }
+    await supabase.auth.signOut({ scope: 'local' });
+    return { error: null };
+  };
+
   return (
-    <UserContext.Provider value={{ user, session, profile, loading, signUp, signIn, signOut, updateProfile }}>
+    <UserContext.Provider value={{ user, session, profile, loading, signUp, signIn, signOut, updateProfile, changePassword, deleteAccount }}>
       {children}
     </UserContext.Provider>
   );

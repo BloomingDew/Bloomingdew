@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { customerAuthHeader } from '../lib/auth-header';
 
 type Props = {
   amount: number;
@@ -129,7 +130,7 @@ export default function SquarePaymentForm({ amount, items, shipping, discountCod
 
       const res = await fetch('/api/square/payment', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await customerAuthHeader()) },
         body: JSON.stringify({
           sourceId: attempt.token,
           attemptId: attempt.id,

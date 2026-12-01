@@ -4,7 +4,7 @@ import {
   quoteOrder, quoteForClient, nairaCharge, checkStock, stockMessage, validateShipping,
   savePendingOrder, deletePendingOrder, PAYSTACK_REFERENCE_PREFIX,
 } from '../../../../lib/orders-server';
-import { getSessionUserId } from '../../../../lib/admin-server';
+import { getRequestUserId } from '../../../../lib/admin-server';
 import { rateLimit } from '../../../../lib/rate-limit';
 
 // Availability probe — checkout hides the Paystack option when the key
@@ -51,10 +51,10 @@ export async function POST(req: NextRequest) {
   const shipping = checked.shipping;
   const sessionId = typeof body.sessionId === 'string' ? body.sessionId.slice(0, 80) : null;
 
-  // The account an order belongs to comes from the verified session cookie,
+  // The account an order belongs to comes from the verified session (see getRequestUserId),
   // never the request body — otherwise anyone could attach an order to
   // someone else's account by posting their id.
-  const userId = await getSessionUserId();
+  const userId = await getRequestUserId(req);
 
   // Re-price from the database — never trust client amounts. A discount code
   // that no longer validates is an error here, not a silent full-price charge.

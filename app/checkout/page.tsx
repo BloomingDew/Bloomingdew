@@ -9,6 +9,7 @@ import { useUser } from '../../context/UserContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { formatMoney, convertFromUsd, lineTotalLocal, subtotalLocal } from '../../lib/currency';
 import { getSessionId } from '../../lib/session';
+import { customerAuthHeader } from '../../lib/auth-header';
 import { supabase } from '../../lib/supabase';
 import SquarePaymentForm from '../../components/SquarePaymentForm';
 import PhoneInput from '../../components/PhoneInput';
@@ -123,6 +124,41 @@ export default function CheckoutPage() {
       }));
     }
   }, [profile, user]);
+
+  // The countries the checkout's select offers; a saved address elsewhere
+  // keeps the default so the select and the tax lookup stay in step.
+  const CHECKOUT_COUNTRIES = ['Nigeria', 'United Kingdom', 'United States', 'Canada', 'Australia', 'France', 'Germany', 'Ghana', 'Other'];
+
+  // Signed-in shoppers with a saved address shouldn't have to type it again.
+  // Only fills fields that are still empty, so it never overwrites typing.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    supabase
+      .from('addresses')
+      .select('first_name, last_name, address, apartment, city, postcode, country, phone')
+      .eq('user_id', user.id)
+      .order('is_default', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        setShipping(prev => ({
+          ...prev,
+          firstName: prev.firstName || data.first_name || '',
+          lastName: prev.lastName || data.last_name || '',
+          phone: prev.phone || data.phone || '',
+          address: prev.address || data.address || '',
+          apartment: prev.apartment || data.apartment || '',
+          city: prev.city || data.city || '',
+          postcode: prev.postcode || data.postcode || '',
+          // Country has a default, so only take the saved one while the
+          // address itself is still untouched.
+          country: prev.address || !CHECKOUT_COUNTRIES.includes(data.country) ? prev.country : data.country,
+        }));
+      });
+    return () => { cancelled = true; };
+  }, [user]);
 
   const handleShippingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -315,7 +351,7 @@ export default function CheckoutPage() {
     try {
       const res = await fetch('/api/paystack/initialize', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await customerAuthHeader()) },
         body: JSON.stringify({
           items: items.map(i => ({ id: i.id, size: i.size, quantity: i.quantity, colourId: i.colourId ?? null })),
           shipping,
@@ -412,9 +448,9 @@ export default function CheckoutPage() {
       </div>
 
       {/* Steps indicator */}
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '1rem', marginBottom: '3rem' }}>
+      <div className="checkout-steps" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '1rem', marginBottom: '3rem' }}>
         {['Bag', 'Shipping', 'Payment'].map((s, i) => (
-          <div key={s} style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div key={s} className="checkout-step" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <div style={{
                 width: '24px', height: '24px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -427,7 +463,7 @@ export default function CheckoutPage() {
                 {s}
               </span>
             </div>
-            {i < 2 && <div style={{ width: '40px', height: '1px', backgroundColor: '#E8DDD3' }} />}
+            {i < 2 && <div className="checkout-step-line" style={{ width: '40px', height: '1px', backgroundColor: '#E8DDD3' }} />}
           </div>
         ))}
       </div>
@@ -825,6 +861,11 @@ export default function CheckoutPage() {
         @media (max-width: 900px) {
           .checkout-grid { grid-template-columns: 1fr !important; }
           .form-row { grid-template-columns: 1fr !important; }
+        }
+        /* The three steps were wider than a phone and were cut off both sides. */
+        @media (max-width: 480px) {
+          .checkout-steps, .checkout-step { gap: 0.5rem !important; }
+          .checkout-step-line { width: 14px !important; }
         }
       `}</style>
     </div>

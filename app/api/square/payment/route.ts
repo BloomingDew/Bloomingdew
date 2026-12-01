@@ -6,7 +6,7 @@ import {
   findOrderByReference,
   type PendingSnapshot, type PricedLine, type Shipping,
 } from '../../../../lib/orders-server';
-import { getSessionUserId } from '../../../../lib/admin-server';
+import { getRequestUserId } from '../../../../lib/admin-server';
 import { rateLimit } from '../../../../lib/rate-limit';
 import { sendPaymentAlertEmail } from '../../../../lib/email';
 import { sendTikTokEvent, tiktokRequestContext } from '../../../../lib/tiktok-server';
@@ -79,9 +79,9 @@ export async function POST(req: NextRequest) {
   const pendingKey = attemptKey(attemptId);
   const sessionId = typeof body.sessionId === 'string' ? body.sessionId.slice(0, 80) : null;
 
-  // The account an order belongs to comes from the verified session cookie,
+  // The account an order belongs to comes from the verified session (see getRequestUserId),
   // never the request body.
-  const userId = await getSessionUserId();
+  const userId = await getRequestUserId(req);
 
   // ── Retry of an attempt we have already seen? ─────────────────────────────
   // (a) The order exists: the first request succeeded and only its response

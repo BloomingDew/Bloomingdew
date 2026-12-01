@@ -31,6 +31,27 @@ export async function getSessionUserId(): Promise<string | null> {
   return user?.id ?? null;
 }
 
+// The signed-in CUSTOMER for a storefront request, or null for a guest.
+//
+// Customers sign in with the storefront client, which keeps its session in the
+// browser's localStorage, so no cookie ever reaches the server for them. The
+// checkout therefore sends the session's access token as a Bearer header and
+// it is verified here with Supabase. (getSessionUserId alone reads cookies and
+// always saw a guest, so signed-in customers' orders were saved unlinked and
+// never appeared in their account.) Falls back to the cookie session.
+export async function getRequestUserId(req: Request): Promise<string | null> {
+  const auth = req.headers.get('authorization') || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (token) {
+    const { data, error } = await supabaseService.auth.getUser(token);
+    if (!error && data?.user) return data.user.id;
+    // A stale or forged token is treated as a guest, never as an error that
+    // blocks checkout.
+    return null;
+  }
+  return getSessionUserId();
+}
+
 export async function getAdminUser(): Promise<User | null> {
   return (await getAdmin())?.user ?? null;
 }
