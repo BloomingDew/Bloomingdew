@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getSession } from '../../lib/supabase-admin';
@@ -32,6 +32,9 @@ const ACTIVITY_PREVIEW = 8;
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 const count = (n: number) => n.toLocaleString('en-US');
+const subscribeNever = () => () => {};
+const formatToday = () =>
+  new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
 // "Up 12% on the previous 30 days", in words and in colour.
 function compare(current: number, previous: number): { note: string; trend?: 'up' | 'down' } {
@@ -82,7 +85,11 @@ export default function AdminTodayPage() {
   const runningLow = counts?.lowStockSizes ?? lowStock.filter(i => i.quantity > 0).length;
   const stockTotal = soldOut + runningLow;
 
-  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  // The date must come from the browser only. Rendered on the server it is
+  // the server's day (UTC), which around midnight differs from the admin's own
+  // day and made React report a mismatch on every load.
+  const today = useSyncExternalStore(subscribeNever, formatToday, () => '');
+  const datePrefix = today ? `${today}. ` : '';
 
   type Todo = {
     key: string;
@@ -144,8 +151,8 @@ export default function AdminTodayPage() {
         title="Today"
         subtitle={
           !counts ? today
-            : outstanding === 0 && !unknown ? `${today}. All caught up.`
-            : `${today}. ${outstanding} ${plural(outstanding, 'thing needs', 'things need')} doing.`
+            : outstanding === 0 && !unknown ? `${datePrefix}All caught up.`
+            : `${datePrefix}${outstanding} ${plural(outstanding, 'thing needs', 'things need')} doing.`
         }
       />
 
